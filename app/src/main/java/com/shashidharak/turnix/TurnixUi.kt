@@ -1,349 +1,873 @@
 package com.shashidharak.turnix
 
 import androidx.activity.compose.BackHandler
-import androidx.credentials.exceptions.GetCredentialCancellationException
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.credentials.exceptions.GetCredentialCancellationException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 
-private val Bg=Color(0xFF101322)
-private val Panel=Color(0xFF1D2235)
-private val Line=Color(0xFF30374E)
-private val Mint=Color(0xFF7BE8CC)
-private val Violet=Color(0xFFA994FF)
-private val Gold=Color(0xFFFFD47C)
-private val White=Color(0xFFF4F6FF)
-private val Muted=Color(0xFFA2A9C2)
-private val Round=RoundedCornerShape(18.dp)
+private val Bg = Color(0xFF101322)
+private val Panel = Color(0xFF1D2235)
+private val Tile = Color(0xFF252B3E)
+private val Line = Color(0xFF30374E)
+private val Mint = Color(0xFF7BE8CC)
+private val Violet = Color(0xFFA994FF)
+private val Gold = Color(0xFFFFD47C)
+private val White = Color(0xFFF4F6FF)
+private val Muted = Color(0xFFA2A9C2)
+private val Active = Color(0xFF263B3E)
+private val Danger = Color(0xFF493040)
+private val Pink = Color(0xFFFCA5A5)
+private val CardShape = RoundedCornerShape(15.dp)
+private val FeatureShape = RoundedCornerShape(22.dp)
+private val BannerBrush = Brush.linearGradient(listOf(Color(0xFF343063), Color(0xFF202A3D)))
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TurnixApp(vm:TurnixViewModel,signIn:suspend()->Unit,signOut:suspend()->Unit){
-    val drawer=rememberDrawerState(DrawerValue.Closed)
-    val scope=rememberCoroutineScope()
+fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var menuOpen by rememberSaveable { mutableStateOf(false) }
+    var confirmLeave by rememberSaveable { mutableStateOf(false) }
     var loginBusy by remember { mutableStateOf(false) }
-    var confirmLeave by remember { mutableStateOf(false) }
-    var clock by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    val battle=vm.match
-    val pageScroll = key(vm.page) { rememberScrollState() }
-    LaunchedEffect(vm.page,vm.waitingUntil,battle?.deadlineMs){
-        while(vm.page==Page.Queue||vm.page==Page.Online){clock=System.currentTimeMillis();delay(250)}
+    var returnPage by rememberSaveable { mutableStateOf(Page.Home) }
+    val page = vm.page
+    val battle = vm.match
+    val activeBattle = page == Page.Online && battle?.status == "active"
+    val accountNavigation = !vm.busy && page != Page.Queue && !activeBattle &&
+        !(page == Page.Online && battle == null)
+
+    fun navigate(target: Page) {
+        returnPage = when (page) {
+            Page.Settings, Page.Coins -> page
+            else -> Page.Home
+        }
+        vm.go(target)
     }
-    val nav=vm.page in listOf(Page.Home,Page.Coins,Page.Profile)
-    val main=nav
-    fun back(){
-        if(vm.busy)return
-        when(vm.page){
-            Page.Queue->vm.cancelSearch()
-            Page.Online->if(vm.match?.status=="active")confirmLeave=true else vm.go(Page.Home)
-            Page.Loading,Page.Login,Page.Home->Unit
-            else->vm.go(Page.Home)
+
+    fun back() {
+        when {
+            menuOpen -> menuOpen = false
+            vm.busy -> Unit
+            page == Page.Queue -> vm.cancelSearch()
+            activeBattle -> confirmLeave = true
+            page == Page.Practice || page == Page.Online -> vm.go(Page.GameSelection)
+            page == Page.Home || page == Page.Login || page == Page.Loading -> Unit
+            else -> {
+                vm.go(if (returnPage == page) Page.Home else returnPage)
+                returnPage = Page.Home
+            }
         }
     }
-    BackHandler(vm.page!=Page.Home&&vm.page!=Page.Login&&vm.page!=Page.Loading || drawer.isOpen){
-        if(drawer.isOpen)scope.launch{drawer.close()} else back()
+
+    LaunchedEffect(page) {
+        if (page == Page.Login || page == Page.Loading) menuOpen = false
+        if (page != Page.Online) confirmLeave = false
     }
-    MaterialTheme(colorScheme=darkColorScheme(primary=Mint,onPrimary=Bg,secondary=Violet,background=Bg,surface=Panel,onSurface=White,onBackground=White,surfaceVariant=Line,onSurfaceVariant=Muted,outline=Line)){
-        ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=main,drawerContent={
-            ModalDrawerSheet(drawerContainerColor=Panel){
-                Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                    Row(verticalAlignment=Alignment.CenterVertically){Logo(48);Spacer(Modifier.width(12.dp));Wordmark(132)}
-                    Spacer(Modifier.height(12.dp))
-                    Text(vm.profile.name,fontSize=20.sp,fontWeight=FontWeight.SemiBold)
-                    Balance(vm.profile.coins)
-                    HorizontalDivider(color=Line)
-                    listOf(Page.Home to "Play",Page.Coins to "My coins",Page.Profile to "My profile",Page.Settings to "Settings",Page.About to "About").forEach{(p,label)->
-                        NavigationDrawerItem(label={Text(label)},selected=vm.page==p,onClick={scope.launch{drawer.close();vm.go(p)}})
+    BackHandler(menuOpen || page !in listOf(Page.Home, Page.Login, Page.Loading)) { back() }
+
+    MaterialTheme(colorScheme = darkColorScheme(
+        primary = Mint, onPrimary = Bg, secondary = Violet, background = Bg,
+        surface = Panel, onSurface = White, onBackground = White, outline = Line,
+        surfaceVariant = Tile, onSurfaceVariant = Muted
+    )) {
+        Box(Modifier.fillMaxSize()) {
+            Scaffold(
+                containerColor = Bg,
+                topBar = {
+                    if (page != Page.Login && page != Page.Loading) {
+                        Header(page, battle, vm.profile.coins, ::back, { menuOpen = true }) {
+                            if (!vm.busy) navigate(Page.Coins)
+                        }
                     }
-                    OutlinedButton(onClick={scope.launch{drawer.close();signOut()}},enabled=!vm.busy,modifier=Modifier.fillMaxWidth()){Text("Sign out")}
-                }
-            }
-        }){
-            Scaffold(containerColor=Bg,topBar={
-                if(vm.page!=Page.Login&&vm.page!=Page.Loading){
-                    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal=16.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
-                        TextButton(onClick={if(main)scope.launch{drawer.open()}else back()},enabled=!vm.busy){Text(if(main)"Menu" else "Back")}
-                        Text(when(vm.page){Page.Home->"Turnix";Page.Queue->"Online battle";Page.Online->if(battle?.status in listOf("won","draw","abandoned","expired")) "Battle result" else "Online duel";Page.Practice->"Practice duel";Page.Coins->"My coins";Page.Profile->"My profile";Page.Settings->"Settings";Page.About->"About";else->""},fontSize=22.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
-                        if(main)Balance(vm.profile.coins)
-                    }
-                }
-            },bottomBar={
-                if(nav) NavigationBar(containerColor=Panel){
-                    listOf(Triple(Page.Home,"Play","✕"),Triple(Page.Coins,"Coins","◉"),Triple(Page.Profile,"Profile","○")).forEach{(p,label,icon)->
-                        NavigationBarItem(selected=vm.page==p,onClick={vm.go(p)},icon={Text(icon,fontSize=23.sp)},label={Text(label)})
+                },
+                bottomBar = {
+                    if (page in listOf(Page.Home, Page.Coins, Page.History)) {
+                        BottomTabs(page, !vm.busy) {
+                            returnPage = Page.Home
+                            vm.go(it)
+                        }
                     }
                 }
-            }) { padding ->
-                Column(Modifier.fillMaxSize().padding(padding).padding(horizontal=22.dp).verticalScroll(pageScroll),verticalArrangement=Arrangement.spacedBy(16.dp)){
-                    Spacer(Modifier.height(6.dp))
-                    vm.message?.let{ error ->
-                        Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF472B36))){
-                            Column(Modifier.padding(14.dp)){Text(error,color=White);TextButton(onClick=vm::clearMessage){Text("Dismiss")}}
-                        }
-                    }
-                    if(vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth(),color=Mint)
-                    when(vm.page){
-                        Page.Login->{
-                            Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.fillMaxWidth().padding(top=52.dp)){
-                                BrandLockup(140)
-                                Spacer(Modifier.height(54.dp))
-                                Button(onClick={scope.launch{
-                                    loginBusy=true
-                                    try{signIn()}catch(_:GetCredentialCancellationException){vm.showMessage("Google sign-in canceled.")}catch(e:CancellationException){throw e}catch(e:Exception){vm.showMessage(e.localizedMessage?:"Google sign-in failed.")}finally{loginBusy=false}
-                                }},enabled=!loginBusy,modifier=Modifier.fillMaxWidth().height(56.dp),colors=ButtonDefaults.buttonColors(containerColor=White,contentColor=Bg)){
-                                    Text(if(loginBusy)"Signing in…" else "Continue with Google",fontWeight=FontWeight.Bold)
-                                }
-                                Text("Sign in to save your progress.",color=Muted,modifier=Modifier.padding(top=20.dp))
+            ) { padding ->
+                val scroll = key(page) { rememberScrollState() }
+                Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+                    Column(
+                        Modifier.widthIn(max = 520.dp).fillMaxWidth().fillMaxHeight()
+                            .verticalScroll(scroll).padding(horizontal = 20.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        vm.message?.let { message ->
+                            CardBox(color = Danger) {
+                                Text(message)
+                                TextButton(onClick = vm::clearMessage) { Text("Dismiss") }
                             }
                         }
-                        Page.Loading->{
-                            Column(Modifier.fillMaxWidth().padding(top=100.dp),horizontalAlignment=Alignment.CenterHorizontally){
-                                Logo(96);Spacer(Modifier.height(24.dp))
-                                if(!vm.accountError){CircularProgressIndicator();Text("Preparing your account…",modifier=Modifier.padding(top=16.dp))}
-                                else {Primary("Retry",vm::retryAccount);Secondary("Sign out",{scope.launch{signOut()}})}
-                            }
-                        }
-                        Page.Home->{
-                            Text("Ready to make\nyour move?",fontSize=34.sp,lineHeight=39.sp,fontWeight=FontWeight.Black)
-                            Surface(color=Panel,shape=Round,modifier=Modifier.fillMaxWidth()){
-                                Row(Modifier.padding(20.dp),verticalAlignment=Alignment.CenterVertically){
-                                    Column(Modifier.weight(1f)){Text("TIC TAC TOE",color=Mint,fontWeight=FontWeight.Bold,fontSize=13.sp);Spacer(Modifier.height(12.dp));Text("Three in a row.",fontSize=23.sp,fontWeight=FontWeight.Bold);Text("One winning move.",color=Muted)}
-                                    Logo(94)
-                                }
-                            }
-                            ModeCard("X","Play online","Real opponent · +10 coins for a win",!vm.busy,vm::findMatch)
-                            ModeCard("O","Play computer","Medium bot · no rewards",!vm.busy){vm.go(Page.Practice)}
-                        }
-                        Page.Queue->{
-                            Column(Modifier.fillMaxWidth().padding(top=45.dp),horizontalAlignment=Alignment.CenterHorizontally){
-                                Image(painterResource(R.drawable.turnix_matchmaking), null, Modifier.size(150.dp))
-                                Spacer(Modifier.height(18.dp))
-                                Spacer(Modifier.height(18.dp))
-                                val remaining=((vm.waitingUntil?.minus(clock)?:0L).coerceAtLeast(0)+999)/1000
-                                if (remaining > 0) {
-                                    Text("Finding opponent…",fontSize=27.sp,fontWeight=FontWeight.Bold)
-                                    Text("Waiting for another player to join.",color=Muted,textAlign=TextAlign.Center)
-                                    CircularProgressIndicator(color=Mint, modifier=Modifier.padding(top=14.dp).size(24.dp))
-                                }
-                                Text(if(remaining>0)"Search expires in ${remaining}s" else "Search expired.",color=Muted,modifier=Modifier.padding(top=12.dp))
-                                Spacer(Modifier.height(24.dp))
-                                Info("Online reward", "10 coins for a verified win")
-                                Spacer(Modifier.height(12.dp))
-                                if (remaining == 0L) Primary("Search again", vm::findMatch, !vm.busy)
-                                Secondary("Cancel search",vm::cancelSearch,!vm.busy)
-                            }
-                        }
-                        Page.Online->{
-                            if (battle == null) {
-                                if (vm.matchError) Primary("Retry connection", vm::retryMatch)
-                                else { CircularProgressIndicator(); Text("Connecting to match…", color=Muted) }
-                                Secondary("Back to home", { vm.go(Page.Home) }, !vm.busy)
-                            }
-                            else{
-                                val me=vm.uid;val mark=if(battle.xUid==me)"X" else "O"
-                                val opponent=if(battle.xUid==me)battle.oUid else battle.xUid
-                                val opponentMark=if(mark=="X")"O" else "X"
-                                val active=battle.status=="active"
-                                val waiting=battle.turnUid!=me
-                                val remaining=((battle.deadlineMs?.minus(clock)?:0L).coerceAtLeast(0)+999)/1000
-                                if (active) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                                    PlayerTile("You",mark,active&&!waiting,Modifier.weight(1f))
-                                    PlayerTile(battle.names[opponent]?:"Opponent",opponentMark,active&&waiting,Modifier.weight(1f))
-                                }
-                                val title=when {
-                                    battle.cached->"Reconnecting…"
-                                    battle.status=="won"&&battle.winnerUid==me->"Victory!"
-                                    battle.status=="won"->"Defeat"
-                                    battle.status=="draw"->"Draw"
-                                    battle.status=="abandoned"->"Match ended"
-                                    battle.status=="expired"->"Turn expired"
-                                    waiting->"Opponent's turn"
-                                    else->"Your turn"
-                                }
-                                if (!active && !battle.cached && battle.status == "won") {
-                                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                        Mark(if (battle.winnerUid == me) mark else opponentMark, 64)
-                                    }
-                                }
-                                Banner(title,if(active) "Turn timer · ${remaining}s" else if(battle.cached)"Waiting for the server to confirm the result" else if(battle.winnerUid==me&&battle.status=="won")"+10 coins · verified online win" else "No coins awarded")
-                                Board(battle.board,battle.line,active&&!waiting&&!vm.busy&&!battle.cached&&remaining>0,vm.haptics,vm::move)
-                                if(active){
-                                    if(remaining==0L)Primary("End expired match",{vm.leave(true)},!vm.busy&&!battle.cached)
-                                    Secondary("Leave match",{confirmLeave=true},!vm.busy)
-                                }else{
-                                    Primary("Play again",vm::findMatch,!vm.busy&&!battle.cached)
-                                    Secondary("Back to home",{vm.go(Page.Home)},!vm.busy)
-                                }
-                            }
-                        }
-                        Page.Practice->{
-                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                                PlayerTile("You","X",!vm.botThinking,Modifier.weight(1f));PlayerTile("Computer","O",vm.botThinking,Modifier.weight(1f))
-                            }
-                            val win=TicTacToe.winner(vm.botBoard);val done=TicTacToe.done(vm.botBoard)
-                            Banner(if(done)when(win){"X"->"You won!";"O"->"Computer wins";else->"Draw"} else if(vm.botThinking)"Computer is thinking…" else "Your turn","Medium difficulty · no coins")
-                            Board(vm.botBoard,TicTacToe.winningLine(vm.botBoard),!done&&!vm.botThinking,vm.haptics,vm::botMove)
-                            Primary(if(done)"Play again" else "Restart practice",vm::resetBot)
-                            Secondary("Back to home",{vm.go(Page.Home)})
-                        }
-                        Page.Coins->{
-                            Card(colors=CardDefaults.cardColors(containerColor=Panel),modifier=Modifier.fillMaxWidth()){
-                                Column(Modifier.padding(20.dp)){Text("Available balance",color=Muted);Row(verticalAlignment=Alignment.CenterVertically){CoinArt(38);Spacer(Modifier.width(10.dp));Text(vm.profile.coins.toString(),fontSize=48.sp,fontWeight=FontWeight.Black)};Text(if(vm.profileCached) "Last synced balance · offline" else "Earn 10 per verified online win.",color=Muted)}
-                            }
-                            Text("Coin history",fontSize=22.sp,fontWeight=FontWeight.Bold)
-                            if(vm.historyLoading)CircularProgressIndicator()
-                            else if(vm.historyError)Secondary("Retry coin history", vm::listenHistory)
-                            else if(vm.history.isEmpty()) {
-                                Column(Modifier.fillMaxWidth(), horizontalAlignment=Alignment.CenterHorizontally) {
-                                    Image(painterResource(R.drawable.turnix_empty_history), null, Modifier.size(96.dp))
-                                    Text("No transactions yet", fontWeight=FontWeight.Bold)
-                                    Text("Win an online battle to earn your first coins.", color=Muted, textAlign=TextAlign.Center)
-                                }
-                            }
-                            else vm.history.forEach{entry->
-                                Surface(shape=Round,color=Panel,modifier=Modifier.fillMaxWidth()){
-                                    Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
-                                        Mark("X",28);Spacer(Modifier.width(12.dp))
-                                        Column(Modifier.weight(1f)){Text("Online victory",fontWeight=FontWeight.Bold);Text(entry.date?.let{DateFormat.getDateTimeInstance().format(Date(it))}?:"Verified match",fontSize=12.sp,color=Muted)}
-                                        Text("+${entry.amount}",color=Mint,fontWeight=FontWeight.Bold)
+                        if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        when (page) {
+                            Page.Login -> Login(loginBusy) {
+                                scope.launch {
+                                    loginBusy = true
+                                    try {
+                                        signIn()
+                                    } catch (_: GetCredentialCancellationException) {
+                                        vm.showMessage("Google sign-in canceled.")
+                                    } catch (error: CancellationException) {
+                                        throw error
+                                    } catch (_: Exception) {
+                                        vm.showMessage("Google sign-in failed. Try again.")
+                                    } finally {
+                                        loginBusy = false
                                     }
                                 }
                             }
-                        }
-                        Page.Profile->{
-                            Surface(color=Panel,shape=Round,modifier=Modifier.fillMaxWidth()){
-                                Column(Modifier.padding(24.dp).fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){
-                                    Box(Modifier.size(90.dp).clip(CircleShape).background(Line),contentAlignment=Alignment.Center){Text(vm.profile.name.take(1).uppercase(),fontSize=38.sp,color=Mint,fontWeight=FontWeight.Bold)}
-                                    Spacer(Modifier.height(12.dp));Text(vm.profile.name,fontSize=24.sp,fontWeight=FontWeight.Bold);Text("Google account",color=Muted)
-                                }
+                            Page.Loading -> {
+                                Brand(100)
+                                if (vm.accountError) {
+                                    Action("Retry", vm::retryAccount)
+                                    Action("Sign out", { scope.launch { signOut() } }, kind = ButtonKind.Danger)
+                                } else Loading("Preparing your account…")
                             }
-                            Info("Email",vm.profile.email);Info("Role",vm.profile.role);Info("Coins",vm.profile.coins.toString())
-                            Secondary("Settings",{vm.go(Page.Settings)})
-                        }
-                        Page.Settings->{
-                            Surface(color=Panel,shape=Round,modifier=Modifier.fillMaxWidth()){
-                                Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
-                                    Column(Modifier.weight(1f)){Text("Vibration",fontWeight=FontWeight.Bold);Text("Haptic feedback on moves",color=Muted,fontSize=13.sp)}
-                                    Switch(checked=vm.haptics,onCheckedChange=vm::setVibration,modifier=Modifier.semantics { contentDescription = "Move vibration" })
-                                }
+                            Page.Home -> Home(vm.busy, vm::findMatch) { navigate(Page.GameSelection) }
+                            Page.GameSelection -> GameSelection(vm.busy, vm::findMatch) { vm.go(Page.Practice) }
+                            Page.Queue -> Queue(vm)
+                            Page.Online -> Online(vm, { confirmLeave = true })
+                            Page.Practice -> Practice(vm)
+                            Page.Coins -> Wallet(vm.profile.coins, vm.profileCached, vm.busy,
+                                vm::findMatch, { navigate(Page.History) })
+                            Page.History -> History(vm)
+                            Page.Profile -> ProfileScreen(vm.profile)
+                            Page.Settings -> Settings(vm.haptics, vm::setVibration, ::navigate) {
+                                scope.launch { signOut() }
                             }
-                            Secondary("My profile",{vm.go(Page.Profile)});Secondary("About Turnix",{vm.go(Page.About)})
-                            Secondary("Sign out",{scope.launch{signOut()}})
-                        }
-                        Page.About->{
-                            Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){BrandLockup(96);Spacer(Modifier.height(12.dp));Text("Version 1.0 · Tic Tac Toe",color=Muted)}
-                            Info("How to play","Take turns placing one mark. Complete a row, column or diagonal to win.")
-                            Info("Online rewards","Verified online wins earn 10 coins. Draws, losses and abandoned matches earn nothing.")
-                            Info("Practice","Challenge a medium computer opponent without affecting your coin balance.")
-                            Info("Coins","Virtual coins only in v1. Gift-card redemption is not available.")
+                            Page.Privacy -> Privacy()
+                            Page.About -> About()
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
+                }
+            }
+            if (menuOpen) Box(
+                Modifier.fillMaxSize().background(Color.Black.copy(alpha = .62f))
+                    .clickable(onClickLabel = "Close account menu") { menuOpen = false }
+            )
+            AnimatedVisibility(
+                visible = menuOpen,
+                modifier = Modifier.align(Alignment.CenterEnd),
+                enter = slideInHorizontally { it },
+                exit = slideOutHorizontally { it }
+            ) {
+                AccountMenu(vm.profile, accountNavigation, { menuOpen = false }, {
+                    menuOpen = false
+                    navigate(it)
+                }) {
+                    menuOpen = false
+                    scope.launch { signOut() }
                 }
             }
         }
-        if(confirmLeave)AlertDialog(onDismissRequest={confirmLeave=false},title={Text("Leave battle?")},text={Text("The match will end without a coin reward for either player.")},confirmButton={TextButton(onClick={confirmLeave=false;vm.leave()}){Text("Leave")}},dismissButton={TextButton(onClick={confirmLeave=false}){Text("Keep playing")}})
-    }
-}
-@Composable
-private fun BrandLockup(iconSize: Int) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Logo(iconSize)
-        Spacer(Modifier.height(12.dp))
-        Wordmark(220)
-        Text(
-            stringResource(R.string.brand_slogan),
-            color = Mint,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center
-        )
+        if (confirmLeave && activeBattle) {
+            AlertDialog(
+                onDismissRequest = { confirmLeave = false },
+                title = { Text("Leave battle?") },
+                text = { Text("The match will end without a coin reward for either player.") },
+                confirmButton = {
+                    TextButton(onClick = { confirmLeave = false; vm.leave() }) { Text("Leave") }
+                },
+                dismissButton = { TextButton(onClick = { confirmLeave = false }) { Text("Keep playing") } }
+            )
+        }
     }
 }
 
 @Composable
-private fun Logo(size: Int) {
-    Image(painterResource(R.drawable.turnix_logo), null, Modifier.size(size.dp))
+private fun Header(page: Page, battle: Battle?, coins: Long, back: () -> Unit,
+                   account: () -> Unit, wallet: () -> Unit) {
+    val title = when (page) {
+        Page.Home -> "Turnix"
+        Page.GameSelection -> "Tic Tac Toe"
+        Page.Queue -> "Online battle"
+        Page.Online -> if (battle != null && battle.status != "active") "Battle result" else "Tic Tac Toe"
+        Page.Practice -> "Practice battle"
+        Page.Coins -> "Coin wallet"
+        Page.History -> "Transaction history"
+        Page.Profile -> "My profile"
+        Page.Settings -> "Settings"
+        Page.Privacy -> "Privacy policy"
+        Page.About -> "About Turnix"
+        else -> ""
+    }
+    Row(
+        Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp)
+            .heightIn(min = 56.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (page == Page.Home) Art(R.drawable.turnix_logo, Modifier.size(42.dp))
+        else IconButton(onClick = back, modifier = Modifier.size(48.dp)) {
+            Box(Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(Panel),
+                contentAlignment = Alignment.Center) {
+                Art(R.drawable.turnix_back, Modifier.size(23.dp), "Back")
+            }
+        }
+        Text(title, Modifier.weight(1f), fontSize = (if (page == Page.Home) 25 else 21).sp,
+            fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (page == Page.Home) {
+            Surface(onClick = wallet, shape = CircleShape, color = Panel,
+                modifier = Modifier.heightIn(min = 48.dp)) {
+                Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Coin(22)
+                    Text(coins.toString(), color = Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        maxLines = 1)
+                }
+            }
+        }
+        IconButton(onClick = account, modifier = Modifier.size(48.dp)) {
+            Art(R.drawable.turnix_avatar, Modifier.size(44.dp), "Account menu")
+        }
+    }
 }
 
 @Composable
-private fun Wordmark(width: Int) {
-    Image(
-        painterResource(R.drawable.turnix_wordmark),
-        stringResource(R.string.app_name),
-        Modifier.width(width.dp).aspectRatio(300f / 65f)
+private fun BottomTabs(page: Page, enabled: Boolean, onSelect: (Page) -> Unit) {
+    val tabs = listOf(Triple(Page.Home, "Play", R.drawable.turnix_play_tab),
+        Triple(Page.Coins, "Coins", R.drawable.turnix_coin),
+        Triple(Page.History, "History", R.drawable.turnix_history_tab))
+    Column(Modifier.fillMaxWidth().background(Color(0xFF181C2D)).navigationBarsPadding()) {
+        HorizontalDivider(color = Line)
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            tabs.forEach { (target, label, icon) ->
+                val selected = page == target
+                val color = if (target == Page.Coins) Gold else if (selected) Mint else Muted
+                Column(Modifier.weight(1f).clip(CardShape)
+                    .background(if (selected) Active else Color.Transparent)
+                    .selectable(selected, enabled = enabled, role = Role.Tab) { onSelect(target) }
+                    .heightIn(min = 53.dp).padding(vertical = 3.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center) {
+                    Art(icon, Modifier.size(if (target == Page.Coins) 31.dp else 28.dp),
+                        tint = if (target == Page.Coins) null else color)
+                    Text(label, color = color, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Login(busy: Boolean, signIn: () -> Unit) {
+    Spacer(Modifier.height(66.dp))
+    Brand(124)
+    Spacer(Modifier.height(25.dp))
+    CenteredTitle("Your next rival awaits.")
+    CenteredText("Play, compete and progress.")
+    Spacer(Modifier.height(78.dp))
+    Button(onClick = signIn, enabled = !busy,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp), shape = CardShape,
+        colors = ButtonDefaults.buttonColors(containerColor = White, contentColor = Bg)) {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Text("G", Modifier.align(Alignment.CenterStart), color = Color(0xFF4285F4),
+                fontWeight = FontWeight.Bold, fontSize = 23.sp)
+            Text(if (busy) "Signing in…" else "Continue with Google",
+                Modifier.padding(horizontal = 26.dp), fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        }
+    }
+    CenteredText("Sign in to save your progress.")
+}
+
+@Composable
+private fun Home(busy: Boolean, quickMatch: () -> Unit, selectGame: () -> Unit) {
+    Text("Ready to play?", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
+    Row(Modifier.fillMaxWidth().clip(FeatureShape).background(BannerBrush)
+        .border(1.dp, Color(0xFF45416A), FeatureShape).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text("QUICK MATCH", color = Color(0xFFBEB4FF), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text("Find a rival.", fontSize = 23.sp, fontWeight = FontWeight.ExtraBold)
+            Text("Play a quick online battle.", color = Muted, fontSize = 12.sp)
+            Button(onClick = quickMatch, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp), shape = RoundedCornerShape(10.dp)) {
+                Text("Play now", fontWeight = FontWeight.Bold)
+            }
+        }
+        Art(R.drawable.turnix_quick, Modifier.size(86.dp))
+    }
+    Text("All games", fontSize = 21.sp, fontWeight = FontWeight.Bold)
+    val games = listOf(
+        "Tic Tac Toe" to R.drawable.turnix_game_0,
+        "Connect Four" to R.drawable.turnix_game_1,
+        "Hero Duel" to R.drawable.turnix_game_2,
+        "Number Duel" to R.drawable.turnix_game_3,
+        "Dots & Boxes" to R.drawable.turnix_game_4,
+        "Mini Battleship" to R.drawable.turnix_game_5
     )
+    games.chunked(2).forEachIndexed { row, pair ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            pair.forEachIndexed { column, (name, art) ->
+                val available = row == 0 && column == 0
+                val card = Modifier.weight(1f).clip(CardShape).background(Panel)
+                    .border(1.dp, Line, CardShape)
+                Column(if (available) card.clickable(enabled = !busy, role = Role.Button, onClick = selectGame)
+                    .padding(9.dp) else card.padding(9.dp)) {
+                    Art(art, Modifier.fillMaxWidth().aspectRatio(136f / 51f), contentScale = ContentScale.FillBounds)
+                    Spacer(Modifier.height(5.dp))
+                    Text(name, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(if (available) "Online / Computer" else "Coming soon",
+                        color = if (available) Mint else Muted, fontSize = 11.sp)
+                }
+            }
+        }
+    }
 }
 
-@Composable private fun Mark(mark:String,size:Int){
-    if(mark.isNotBlank())Image(painterResource(if(mark=="X")R.drawable.turnix_x else R.drawable.turnix_o),contentDescription=mark,modifier=Modifier.size(size.dp))
+@Composable
+private fun GameSelection(busy: Boolean, online: () -> Unit, practice: () -> Unit) {
+    CardBox(shape = FeatureShape) {
+        CenteredText("Three in a row")
+        Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.width(158.dp)) {
+                Board(listOf("X", "", "O", "", "X", "", "", "O", ""), decorative = true)
+            }
+        }
+    }
+    Mode("X", "Play online", "Real opponents · +10 coins", Mint, !busy, online)
+    Mode("O", "Play computer", "Practice · Medium difficulty", Violet, !busy, practice)
 }
-@Composable private fun CoinArt(size:Int){Image(painterResource(R.drawable.turnix_coin),contentDescription="Coins",modifier=Modifier.size(size.dp))}
-@Composable private fun Balance(coins:Long){Surface(color=Panel,shape=CircleShape){Row(Modifier.padding(horizontal=10.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){CoinArt(21);Spacer(Modifier.width(6.dp));Text(coins.toString(),color=Gold,fontWeight=FontWeight.Bold)}}}
-@Composable private fun Primary(text:String,action:()->Unit,enabled:Boolean=true){Button(onClick=action,enabled=enabled,modifier=Modifier.fillMaxWidth().heightIn(min=54.dp),shape=Round){Text(text,fontWeight=FontWeight.Bold)}}
-@Composable private fun Secondary(text:String,action:()->Unit,enabled:Boolean=true){OutlinedButton(onClick=action,enabled=enabled,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),shape=Round){Text(text)}}
-@Composable private fun Info(label:String,value:String){Surface(color=Panel,shape=Round,modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp)){Text(label,fontWeight=FontWeight.Bold);Spacer(Modifier.height(4.dp));Text(value,color=Muted)}}}
-@Composable private fun Banner(title:String,subtitle:String){Surface(color=Color(0xFF263C3A),shape=Round,modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp),horizontalAlignment=Alignment.CenterHorizontally){Text(title,color=Mint,fontSize=22.sp,fontWeight=FontWeight.Bold,textAlign=TextAlign.Center);Text(subtitle,color=White,fontSize=13.sp,textAlign=TextAlign.Center)}}}
-@Composable private fun ModeCard(mark:String,title:String,subtitle:String,enabled:Boolean,action:()->Unit){
-    Surface(onClick=action,enabled=enabled,color=Panel,shape=Round,modifier=Modifier.fillMaxWidth()){
-        Row(Modifier.padding(18.dp),verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(56.dp).clip(Round).background(Line),contentAlignment=Alignment.Center){Mark(mark,36)};Spacer(Modifier.width(14.dp));Column(Modifier.weight(1f)){Text(title,fontSize=19.sp,fontWeight=FontWeight.Bold);Text(subtitle,color=Muted,fontSize=13.sp)};Text("›",fontSize=26.sp,color=Mint)}
+
+@Composable
+private fun Mode(mark: String, title: String, detail: String, accent: Color,
+                 enabled: Boolean, action: () -> Unit) {
+    Surface(onClick = action, enabled = enabled, color = Panel, shape = CardShape,
+        border = androidx.compose.foundation.BorderStroke(1.dp, if (mark == "X") Mint.copy(alpha = .58f) else Line),
+        modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(43.dp).clip(CircleShape).background(Tile), contentAlignment = Alignment.Center) {
+                Mark(mark, Modifier.size(27.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text(detail, color = accent, fontSize = 12.sp)
+            }
+            Text("›", color = accent, fontSize = 24.sp)
+        }
     }
 }
-@Composable private fun PlayerTile(name:String,mark:String,selected:Boolean,modifier:Modifier){
-    Surface(color=Panel,shape=Round,modifier=modifier.border(1.dp,if(selected)Mint else Line,Round)){
-        Column(Modifier.padding(12.dp)){Row(verticalAlignment=Alignment.CenterVertically){Mark(mark,25);Spacer(Modifier.width(8.dp));Text(name,fontWeight=FontWeight.Bold,maxLines=2)};Text(if(selected)"Playing" else "Waiting",color=if(selected)Mint else Muted,fontSize=12.sp)}
+
+@Composable
+private fun secondsUntil(deadline: Long?): Long {
+    var now by remember(deadline) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(deadline) {
+        if (deadline != null) {
+            while (now < deadline) {
+                delay(250)
+                now = System.currentTimeMillis()
+            }
+        }
+    }
+    return (((deadline ?: now) - now).coerceAtLeast(0) + 999) / 1000
+}
+
+@Composable
+private fun Queue(vm: TurnixViewModel) {
+    val seconds = secondsUntil(vm.waitingUntil)
+    Spacer(Modifier.height(31.dp))
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(228.dp), contentAlignment = Alignment.Center) {
+            Art(R.drawable.turnix_search_disc, Modifier.size(222.dp))
+            if (seconds > 0) {
+                val transition = rememberInfiniteTransition(label = "Queue")
+                val angle by transition.animateFloat(0f, 360f,
+                    infiniteRepeatable(tween(2600, easing = LinearEasing)), label = "Search arc")
+                Art(R.drawable.turnix_search_arc, Modifier.fillMaxSize().rotate(angle))
+            }
+        }
+    }
+    Spacer(Modifier.height(6.dp))
+    CenteredTitle(if (seconds > 0) "Finding a rival…" else "Search expired")
+    if (seconds > 0) CenteredText("Searching for an online player")
+    CardBox {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Victory reward", color = Muted, fontSize = 12.sp)
+                Text("+10 coins", color = Gold, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+            }
+            Text(clockLabel(seconds), color = Mint, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        }
+    }
+    Spacer(Modifier.height(42.dp))
+    if (seconds == 0L) Action("Search again", vm::findMatch, !vm.busy)
+    Action("Cancel search", vm::cancelSearch, !vm.busy, ButtonKind.Secondary)
+}
+
+private fun clockLabel(seconds: Long): String =
+    "${(seconds / 60).toString().padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}"
+
+@Composable
+private fun Online(vm: TurnixViewModel, confirm: () -> Unit) {
+    val battle = vm.match
+    if (battle == null) {
+        if (vm.matchError) Action("Retry connection", vm::retryMatch)
+        else Loading("Connecting to match…")
+        Action("Back to home", { vm.go(Page.Home) }, !vm.busy, ButtonKind.Secondary)
+        return
+    }
+    if (battle.status != "active") {
+        val won = battle.winnerUid == vm.uid && battle.status == "won"
+        val title = when (battle.status) {
+            "won" -> if (won) "Victory!" else "Defeat"
+            "draw" -> "Draw"
+            "expired" -> "Turn expired"
+            else -> "Match ended"
+        }
+        Result(if (battle.cached) "Reconnecting…" else title, battle.board, battle.line,
+            won && !battle.cached, !battle.cached && !vm.busy, vm::findMatch,
+            { vm.go(Page.Home) }, if (battle.cached) "Waiting for the server to confirm the result." else null)
+        return
+    }
+
+    val isX = battle.xUid == vm.uid
+    val myTurn = battle.turnUid == vm.uid
+    val seconds = secondsUntil(battle.deadlineMs)
+    Players(if (isX) "X" else "O",
+        battle.names[if (isX) battle.oUid else battle.xUid] ?: "Opponent", myTurn)
+    TurnBanner(when {
+        battle.cached -> "Reconnecting…"
+        seconds == 0L -> "Turn expired"
+        myTurn -> stringResource(R.string.brand_slogan)
+        else -> "Opponent’s turn"
+    }, "${seconds.toString().padStart(2, '0')}s")
+    Board(battle.board, enabled = myTurn && !vm.busy && !battle.cached && seconds > 0,
+        haptics = vm.haptics, onTap = vm::move)
+    CenteredText("Take turns placing one mark.")
+    if (seconds == 0L) Action("End expired match", { vm.leave(true) }, !vm.busy && !battle.cached)
+    Action("Leave battle", confirm, !vm.busy, ButtonKind.Secondary)
+}
+
+@Composable
+private fun Practice(vm: TurnixViewModel) {
+    val board = vm.botBoard
+    if (TicTacToe.done(board)) {
+        val winner = TicTacToe.winner(board)
+        Result(when (winner) { "X" -> "Victory!"; "O" -> "Computer wins"; else -> "Draw" },
+            board, TicTacToe.winningLine(board), false, true, vm::resetBot, { vm.go(Page.Home) })
+        return
+    }
+    Players("X", "Computer", !vm.botThinking)
+    TurnBanner(if (vm.botThinking) "Computer is thinking…" else stringResource(R.string.brand_slogan), null)
+    Board(board, enabled = !vm.botThinking, haptics = vm.haptics, onTap = vm::botMove)
+    CenteredText("Medium difficulty · Practice mode")
+    Action("Restart practice", vm::resetBot, kind = ButtonKind.Secondary)
+}
+
+@Composable
+private fun Players(mark: String, opponent: String, myTurn: Boolean) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PlayerTile(mark, "You", myTurn, Modifier.weight(1f))
+        PlayerTile(if (mark == "X") "O" else "X", opponent, !myTurn, Modifier.weight(1f))
     }
 }
-@Composable private fun Board(board:List<String>,line:List<Int>,enabled:Boolean,haptic:Boolean,onTap:(Int)->Unit){
-    val feedback=LocalHapticFeedback.current
-    Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){
-        Column(Modifier.widthIn(max=400.dp).fillMaxWidth().aspectRatio(1f),verticalArrangement=Arrangement.spacedBy(9.dp)){
-            repeat(3){r->
-                Row(Modifier.fillMaxWidth().weight(1f),horizontalArrangement=Arrangement.spacedBy(9.dp)){
-                    repeat(3){c->
-                        val i=r*3+c;val value=board[i]
-                        val cellLabel = "Row ${r+1}, column ${c+1}: ${value.ifEmpty { "empty" }}"
-                        val anim by animateFloatAsState(if(value.isBlank())0.9f else 1f,label="mark")
-                        Box(Modifier.weight(1f).fillMaxHeight().clip(Round).background(if(i in line)Color(0xFF263C3A) else Panel).border(1.dp,if(i in line)Mint else Line,Round)
-                            .semantics { contentDescription = cellLabel }
-                            .clickable(enabled=enabled&&value.isEmpty(),role=Role.Button,onClickLabel="Place mark at row ${r+1}, column ${c+1}"){if(haptic)feedback.performHapticFeedback(HapticFeedbackType.LongPress);onTap(i)}
-                            ,contentAlignment=Alignment.Center){
-                            Box(Modifier.fillMaxSize(.65f).scale(anim),contentAlignment=Alignment.Center){
-                                if(value.isNotEmpty())Image(painterResource(if(value=="X")R.drawable.turnix_x else R.drawable.turnix_o),contentDescription=null,modifier=Modifier.fillMaxSize())
+
+@Composable
+private fun PlayerTile(mark: String, name: String, selected: Boolean, modifier: Modifier) {
+    Column(modifier.clip(CardShape).background(Panel)
+        .border(1.dp, if (selected) Mint.copy(alpha = .65f) else Line, CardShape).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Mark(mark, Modifier.size(24.dp))
+            Text(name, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        Text(if (selected) "Your turn" else "Waiting", fontSize = 12.sp, color = if (selected) Mint else Muted)
+    }
+}
+
+@Composable
+private fun TurnBanner(title: String, time: String?) {
+    CardBox(color = Active, padding = 12) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f), color = Mint, fontWeight = FontWeight.Bold)
+            if (time != null) Text(time, color = Mint, fontWeight = FontWeight.Bold, fontSize = 19.sp)
+        }
+    }
+}
+
+@Composable
+private fun Result(title: String, board: List<String>, line: List<Int>, reward: Boolean,
+                   playEnabled: Boolean, play: () -> Unit, home: () -> Unit, notice: String? = null) {
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        StatusBadge(reward || title == "Victory!", 92)
+        Text(title, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
+        if (reward) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Coin(27)
+                Text("+10 coins", color = Gold, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            }
+        } else Text(notice ?: "No coins awarded", color = Muted, fontSize = 14.sp, textAlign = TextAlign.Center)
+    }
+    Spacer(Modifier.height(2.dp))
+    Board(board, line)
+    Action("Play again", play, playEnabled)
+    TextButton(onClick = home, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Text("Back to home", color = Muted, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun Wallet(coins: Long, cached: Boolean, busy: Boolean, find: () -> Unit, history: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(FeatureShape).background(BannerBrush)
+        .border(1.dp, Color(0xFF45416A), FeatureShape).padding(vertical = 19.dp, horizontal = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Coin(66)
+        Text(if (cached) "Last synced balance" else "Available balance", color = Muted, fontSize = 13.sp)
+        Text(coins.toString(), color = Gold, fontSize = 48.sp, fontWeight = FontWeight.Black)
+        Text("Virtual coins", color = Muted, fontSize = 12.sp)
+    }
+    Text("Earn coins", fontSize = 21.sp, fontWeight = FontWeight.Bold)
+    CardBox {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Win online battles", fontWeight = FontWeight.Bold)
+                Text("Practice games don’t earn coins.", color = Muted, fontSize = 12.sp)
+            }
+            Text("+10", color = Gold, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+    Action("Find a battle", find, !busy)
+    Action("View transactions", history, !busy, ButtonKind.Secondary)
+}
+
+@Composable
+private fun History(vm: TurnixViewModel) {
+    CardBox {
+        Text(if (vm.profileCached) "Last synced balance" else "Coin balance", color = Muted, fontSize = 13.sp)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Coin(32)
+            Text(vm.profile.coins.toString(), color = Gold, fontWeight = FontWeight.ExtraBold, fontSize = 32.sp)
+        }
+    }
+    Text("Recent transactions", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+    when {
+        vm.historyLoading -> Loading("Loading transactions…")
+        vm.historyError -> Action("Retry transaction history", vm::listenHistory, kind = ButtonKind.Secondary)
+        vm.history.isEmpty() -> {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Art(R.drawable.turnix_empty_history, Modifier.size(92.dp))
+            }
+            CenteredTitle("No transactions yet")
+            CenteredText("Win an online battle to earn your first coins.")
+        }
+        else -> vm.history.forEach { entry ->
+            key(entry.id) {
+                CardBox(padding = 12) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                        StatusBadge(true, 32)
+                        Column(Modifier.weight(1f)) {
+                            Text("Tic Tac Toe battle win", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(entry.date?.let { DateFormat.getDateTimeInstance().format(Date(it)) }
+                                ?: "Verified match", color = Muted, fontSize = 11.sp)
+                        }
+                        Text("+${entry.amount}", color = Mint, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileScreen(profile: Profile) {
+    CardBox(shape = FeatureShape, padding = 22) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Art(R.drawable.turnix_avatar, Modifier.size(98.dp))
+            Text(profile.name, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
+            Text("Google account", color = Muted, fontSize = 13.sp)
+            if (profile.role == "user") {
+                Surface(shape = CircleShape, color = Line) {
+                    Text("Player", Modifier.padding(horizontal = 13.dp, vertical = 3.dp),
+                        color = Violet, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                }
+            }
+        }
+    }
+    Info("Email", profile.email.ifBlank { "Email unavailable" })
+    Info("Account role", profile.role.replaceFirstChar { it.titlecase() })
+    Info("Coin balance", "${profile.coins} coins")
+}
+
+@Composable
+private fun Settings(vibration: Boolean, toggle: (Boolean) -> Unit, navigate: (Page) -> Unit, signOut: () -> Unit) {
+    Text("GAMEPLAY", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Muted)
+    CardBox {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Vibration", fontWeight = FontWeight.Bold)
+                Text("Haptic feedback on moves", color = Muted, fontSize = 12.sp)
+            }
+            Switch(vibration, toggle, modifier = Modifier.semantics { contentDescription = "Move vibration" })
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+    Text("ACCOUNT & SUPPORT", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Muted)
+    MenuRow("My profile") { navigate(Page.Profile) }
+    MenuRow("Privacy policy") { navigate(Page.Privacy) }
+    MenuRow("About Turnix") { navigate(Page.About) }
+    Spacer(Modifier.height(48.dp))
+    Action("Sign out", signOut, kind = ButtonKind.Danger)
+}
+
+@Composable
+private fun Privacy() {
+    Info("Google account", "Turnix uses your Google account to sign you in. Firebase stores your account ID, name, email and profile photo URL.")
+    Info("Online play", "Your display name is visible during matchmaking and to your opponent. Your email, profile and coin history are private to your account.")
+    Info("Game and device data", "Firestore stores online matches and verified coin rewards. The vibration preference is saved on this device.")
+}
+
+@Composable
+private fun About() {
+    Spacer(Modifier.height(20.dp))
+    Brand(102, "Version 1.0")
+    Spacer(Modifier.height(12.dp))
+    Info("Play your way", "A home for quick competitive games.")
+    Info("Fair battles", "Compete online or practice with a bot.")
+    Info("Virtual coins", "Earn coins from verified online wins.")
+    Spacer(Modifier.height(25.dp))
+    Text(stringResource(R.string.brand_slogan), Modifier.fillMaxWidth(), color = Mint,
+        fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+}
+
+@Composable
+private fun AccountMenu(profile: Profile, enabled: Boolean, close: () -> Unit,
+                        navigate: (Page) -> Unit, signOut: () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
+        val panelWidth = minOf(maxWidth * .82f, 360.dp)
+        Surface(Modifier.width(panelWidth).fillMaxHeight(), color = Panel,
+            shape = RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
+            BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                val viewport = maxHeight
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                    .heightIn(min = viewport).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Account", Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        IconButton(onClick = close) {
+                            Box(Modifier.size(34.dp).clip(CircleShape).background(Line), contentAlignment = Alignment.Center) {
+                                Text("×", fontSize = 25.sp, modifier = Modifier.semantics { contentDescription = "Close account menu" })
                             }
+                        }
+                    }
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Art(R.drawable.turnix_avatar, Modifier.size(86.dp))
+                        Text(profile.name, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
+                        Text("Google account", color = Muted, fontSize = 12.sp)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    CardBox(color = Tile, padding = 12) {
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                            Coin(38)
+                            Column {
+                                Text("Your balance", color = Muted, fontSize = 11.sp)
+                                Text("${profile.coins} coins", color = Gold, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(3.dp))
+                    MenuRow("My profile", R.drawable.turnix_menu_0, enabled) { navigate(Page.Profile) }
+                    MenuRow("My coins", R.drawable.turnix_menu_1, enabled) { navigate(Page.Coins) }
+                    MenuRow("Transaction history", R.drawable.turnix_menu_2, enabled) { navigate(Page.History) }
+                    MenuRow("Settings", R.drawable.turnix_menu_3, enabled) { navigate(Page.Settings) }
+                    MenuRow("About Turnix", R.drawable.turnix_menu_4, enabled) { navigate(Page.About) }
+                    Spacer(Modifier.weight(1f))
+                    Action("Sign out", signOut, enabled, ButtonKind.Danger)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuRow(label: String, icon: Int? = null, enabled: Boolean = true, action: () -> Unit) {
+    Surface(onClick = action, enabled = enabled, color = if (icon == null) Panel else Tile,
+        shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 51.dp)) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (icon != null) Art(icon, Modifier.size(24.dp))
+            Text(label, Modifier.weight(1f), color = if (enabled) White else Muted,
+                fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text("›", color = Muted, fontSize = 20.sp)
+        }
+    }
+}
+
+@Composable
+private fun Board(board: List<String>, line: List<Int> = emptyList(), enabled: Boolean = false,
+                  decorative: Boolean = false, haptics: Boolean = false, onTap: (Int) -> Unit = {}) {
+    val feedback = LocalHapticFeedback.current
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Column(Modifier.widthIn(max = 350.dp).fillMaxWidth(if (decorative) 1f else .91f).aspectRatio(1f),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            repeat(3) { row ->
+                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    repeat(3) { column ->
+                        val index = row * 3 + column
+                        val mark = board[index]
+                        val highlight = index in line
+                        val scale by animateFloatAsState(if (mark.isBlank()) .74f else 1f, label = "Board mark")
+                        val shape = RoundedCornerShape(13.dp)
+                        val cell = Modifier.weight(1f).fillMaxHeight().clip(shape)
+                            .background(if (highlight) Active else Tile)
+                            .then(if (highlight) Modifier.border(1.dp, Mint.copy(alpha = .65f), shape) else Modifier)
+                        val label = "Row ${row + 1}, column ${column + 1}: ${mark.ifBlank { "empty" }}"
+                        val accessible = if (decorative) cell else cell.semantics { contentDescription = label }
+                            .then(if (enabled && mark.isEmpty()) Modifier.clickable(role = Role.Button) {
+                                if (haptics) feedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onTap(index)
+                            } else Modifier)
+                        Box(accessible, contentAlignment = Alignment.Center) {
+                            Mark(mark, Modifier.fillMaxSize(.74f).scale(scale))
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun StatusBadge(success: Boolean, size: Int) {
+    Box(Modifier.size(size.dp).clip(CircleShape)
+        .background(if (success) Active else Tile)
+        .border(1.dp, if (success) Mint.copy(alpha = .7f) else Line, CircleShape),
+        contentAlignment = Alignment.Center) {
+        if (success) Art(R.drawable.turnix_check, Modifier.fillMaxSize(.65f))
+        else Mark("O", Modifier.fillMaxSize(.55f))
+    }
+}
+
+@Composable
+private fun Brand(size: Int, subtitle: String = stringResource(R.string.brand_slogan)) {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Art(R.drawable.turnix_logo, Modifier.size(size.dp))
+        Art(R.drawable.turnix_wordmark, Modifier.width(174.dp).aspectRatio(300f / 65f),
+            stringResource(R.string.app_name))
+        Text(subtitle, color = if (subtitle.startsWith("Version")) Muted else Violet,
+            fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun Art(id: Int, modifier: Modifier, description: String? = null,
+                tint: Color? = null, contentScale: ContentScale = ContentScale.Fit) {
+    Image(painterResource(id), description, modifier, contentScale = contentScale,
+        colorFilter = tint?.let { ColorFilter.tint(it) })
+}
+
+@Composable
+private fun Coin(size: Int) = Art(R.drawable.turnix_coin, Modifier.size(size.dp))
+
+@Composable
+private fun Mark(mark: String, modifier: Modifier) {
+    if (mark.isNotEmpty()) Art(if (mark == "X") R.drawable.turnix_x else R.drawable.turnix_o, modifier)
+}
+
+private enum class ButtonKind { Primary, Secondary, Danger }
+
+@Composable
+private fun Action(label: String, action: () -> Unit, enabled: Boolean = true,
+                   kind: ButtonKind = ButtonKind.Primary) {
+    val (background, foreground) = when (kind) {
+        ButtonKind.Primary -> Mint to Bg
+        ButtonKind.Secondary -> Panel to White
+        ButtonKind.Danger -> Danger to Pink
+    }
+    Button(onClick = action, enabled = enabled, shape = CardShape,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+        border = if (kind == ButtonKind.Secondary) androidx.compose.foundation.BorderStroke(1.dp, Line) else null,
+        colors = ButtonDefaults.buttonColors(containerColor = background, contentColor = foreground)) {
+        Text(label, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun CardBox(color: Color = Panel, shape: RoundedCornerShape = CardShape, padding: Int = 15,
+                    content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(shape).background(color).padding(padding.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
+}
+
+@Composable
+private fun Info(label: String, text: String) {
+    CardBox {
+        Text(label, fontWeight = FontWeight.Bold)
+        Text(text, color = Muted, fontSize = 13.sp)
+    }
+}
+
+@Composable
+private fun CenteredTitle(title: String) {
+    Text(title, Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontSize = 25.sp,
+        fontWeight = FontWeight.ExtraBold)
+}
+
+@Composable
+private fun CenteredText(text: String) {
+    Text(text, Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontSize = 13.sp, color = Muted)
+}
+
+@Composable
+private fun Loading(text: String) {
+    Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        CircularProgressIndicator()
+        CenteredText(text)
     }
 }

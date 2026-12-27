@@ -19,7 +19,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
-enum class Page { Login, Loading, Home, Queue, Online, Practice, Coins, Profile, Settings, About }
+enum class Page { Login, Loading, Home, GameSelection, Queue, Online, Practice, Coins, History, Profile, Settings, Privacy, About }
 
 class TurnixViewModel(app: Application): AndroidViewModel(app) {
     private val auth = FirebaseAuth.getInstance()
@@ -161,7 +161,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     }
     fun go(target: Page){
         if(busy || page==Page.Queue || (page==Page.Online && match?.status=="active"))return
-        if(target!=Page.Coins){historyListener?.remove();historyListener=null}
+        if(target!=Page.History){historyListener?.remove();historyListener=null}
         if(target!=Page.Practice)botJob?.cancel()
         if(target!=Page.Online){
             val previous = match
@@ -171,7 +171,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
             matchListener?.remove();matchListener=null;matchId=null;match=null}
         if(target==Page.Practice) resetBot()
         page=target
-        if(target==Page.Coins)listenHistory()
+        if(target==Page.History)listenHistory()
     }
     fun listenHistory(){
         val user=uid?:return
@@ -179,7 +179,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         historyListener?.remove()
         historyListener=db.collection("users").document(user).collection("coinTransactions")
             .orderBy("createdAt",Query.Direction.DESCENDING).limit(50).addSnapshotListener(MetadataChanges.INCLUDE) { snap,e ->
-                if (uid != user || page != Page.Coins || snap?.metadata?.hasPendingWrites() == true) return@addSnapshotListener
+                if (uid != user || page != Page.History || snap?.metadata?.hasPendingWrites() == true) return@addSnapshotListener
                 historyLoading=false
                 if(e!=null || (snap?.metadata?.isFromCache == true && snap.isEmpty)){historyError=true;return@addSnapshotListener}
                 historyError=false
