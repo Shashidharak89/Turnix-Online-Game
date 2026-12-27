@@ -1,0 +1,161 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function google() {
+      return request.auth != null && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+    function owner(uid) { return google() && request.auth.uid == uid; }
+    function userPath(uid) { return /databases/$(database)/documents/users/$(uid); }
+    function sessionPath(uid) { return /databases/$(database)/documents/sessions/$(uid); }
+    function matchPath(id) { return /databases/$(database)/documents/matches/$(id); }
+    function ledgerPath(uid, id) {
+      return /databases/$(database)/documents/users/$(uid)/coinTransactions/$(id);
+    }
+    function queuePath() { return /databases/$(database)/documents/matchmaking/ticTacToe; }
+    function identity(d) {
+      return d.displayName == request.auth.token.get('name', 'Player')
+        && d.email == request.auth.token.get('email', '')
+        && d.photoUrl == request.auth.token.get('picture', '');
+    }
+    function live(t, seconds) { return request.time < t + duration.value(seconds, 's'); }
+    function freeToSearch(uid) {
+      return !exists(sessionPath(uid)) || get(sessionPath(uid)).data.state != 'matched'
+        || get(matchPath(get(sessionPath(uid)).data.matchId)).data.status != 'active';
+    }
+    function sessionIs(uid, state) { return getAfter(sessionPath(uid)).data.state == state; }
+    function assigned(uid, id) {
+      let s = getAfter(sessionPath(uid)).data;
+      return s.state == 'matched' && s.matchId == id;
+    }
+    function currentWin(uid, id) {
+      let before = get(matchPath(id)).data;
+      let after = getAfter(matchPath(id)).data;
+      return before.status == 'active' && after.status == 'won'
+        && after.winnerUid == uid && after.updatedAt == request.time;
+    }
+    function credited(uid, id) {
+      let a = getAfter(userPath(uid)).data;
+      return a.coins == get(userPath(uid)).data.coins + 10 && a.lastRewardMatchId == id
+        && !exists(ledgerPath(uid, id)) && existsAfter(ledgerPath(uid, id));
+    }
+
+    match /users/{uid} {
+      allow get: if owner(uid);
+      allow create: if owner(uid) && request.resource.data.keys().hasOnly(
+          ['uid', 'displayName', 'email', 'photoUrl', 'role', 'coins', 'createdAt'])
+        && request.resource.data.uid == uid && identity(request.resource.data)
+        && request.resource.data.role == 'user' && request.resource.data.coins == 0
+        && request.resource.data.createdAt == request.time;
+      allow update: if owner(uid) && (
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl'])
+          && identity(request.resource.data))
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['coins', 'lastRewardMatchId'])
+          && request.resource.data.coins is int && request.resource.data.coins == resource.data.coins + 10
+          && currentWin(uid, request.resource.data.lastRewardMatchId)
+          && !exists(ledgerPath(uid, request.resource.data.lastRewardMatchId))
+          && existsAfter(ledgerPath(uid, request.resource.data.lastRewardMatchId))));
+      match /coinTransactions/{id} {
+        allow get, list: if owner(uid);
+        allow create: if owner(uid)
+          && request.resource.data == {'type':'online_win', 'amount':10, 'matchId':id, 'createdAt':request.time}
+          && currentWin(uid, id)
+          && getAfter(userPath(uid)).data.coins == get(userPath(uid)).data.coins + 10
+          && getAfter(userPath(uid)).data.lastRewardMatchId == id;
+      }
+    }
+
+    match /matchmaking/ticTacToe {
+      allow get: if google() && exists(userPath(request.auth.uid));
+      allow create, update: if google()
+        && exists(userPath(request.auth.uid))
+        && freeToSearch(request.auth.uid)
+        && (!exists(queuePath()) || !live(resource.data.queuedAt, 90))
+        && request.resource.data == {
+          'uid':request.auth.uid, 'name':get(userPath(request.auth.uid)).data.displayName, 'queuedAt':request.time
+        }
+        && sessionIs(request.auth.uid, 'waiting');
+      allow delete: if google() && (
+        (resource.data.uid == request.auth.uid && sessionIs(request.auth.uid, 'idle'))
+        || pairedQueue(resource.data.uid));
+    }
+    function pairedQueue(waiter) {
+      let s = getAfter(sessionPath(request.auth.uid)).data;
+      let id = s.matchId;
+      let m = getAfter(matchPath(id)).data;
+      return waiter != request.auth.uid && s.state == 'matched' && !exists(matchPath(id))
+        && m.playerIds.hasAll([waiter, request.auth.uid]) && m.updatedAt == request.time;
+    }
+
+    match /sessions/{uid} {
+      allow get: if owner(uid);
+      allow create, update: if
+        (owner(uid) && freeToSearch(uid) && request.resource.data == {'state':'waiting'}
+           && getAfter(queuePath()).data.uid == uid && getAfter(queuePath()).data.queuedAt == request.time)
+        || (owner(uid) && resource.data.state == 'waiting' && request.resource.data == {'state':'idle'}
+           && (!existsAfter(queuePath()) || getAfter(queuePath()).data.uid != uid))
+        || (google() && pairedSession(uid, request.resource.data));
+    }
+    function pairedSession(uid, s) {
+      let waiting = get(queuePath()).data;
+      let m = getAfter(matchPath(s.matchId)).data;
+      return s == {'state':'matched', 'matchId':s.matchId} && !exists(matchPath(s.matchId))
+        && m.playerIds.hasAll([request.auth.uid, waiting.uid]) && uid in m.playerIds;
+    }
+
+    function blankBoard() {
+      return {'0':'','1':'','2':'','3':'','4':'','5':'','6':'','7':'','8':''};
+    }
+    function newMatch(id, m) {
+      let waiter = get(queuePath()).data;
+      let uid = request.auth.uid;
+      return id.matches('^[A-Za-z0-9]{20}$') && waiter.uid != uid && live(waiter.queuedAt, 90)
+        && exists(userPath(uid)) && freeToSearch(uid)
+        && get(sessionPath(waiter.uid)).data.state == 'waiting'
+        && !existsAfter(queuePath()) && assigned(uid, id) && assigned(waiter.uid, id)
+        && m.playerIds.toSet() == [uid, waiter.uid].toSet() && m.playerIds.size() == 2
+        && m.xUid in m.playerIds && m.oUid in m.playerIds && m.xUid != m.oUid
+        && m.names.keys().hasOnly([uid, waiter.uid])
+        && m.names[uid] == get(userPath(uid)).data.displayName && m.names[waiter.uid] == waiter.name
+        && m == {'playerIds':m.playerIds, 'xUid':m.xUid, 'oUid':m.oUid,
+          'names':m.names,
+          'board':blankBoard(), 'turnUid':m.xUid, 'status':'active', 'winnerUid':null,
+          'revision':0, 'lastCell':'', 'updatedAt':request.time};
+    }
+    function line(b, a, c, d, mark) { return b[a] == mark && b[c] == mark && b[d] == mark; }
+    function won(b, mark) {
+      return line(b,'0','1','2',mark) || line(b,'3','4','5',mark) || line(b,'6','7','8',mark)
+        || line(b,'0','3','6',mark) || line(b,'1','4','7',mark) || line(b,'2','5','8',mark)
+        || line(b,'0','4','8',mark) || line(b,'2','4','6',mark);
+    }
+    function outcome(id, a, b, mark) {
+      let win = won(b.board, mark);
+      return win
+        ? b.status == 'won' && b.winnerUid == request.auth.uid && b.turnUid == null && credited(request.auth.uid, id)
+        : b.winnerUid == null && (b.revision == 9
+          ? b.status == 'draw' && b.turnUid == null
+          : b.status == 'active' && b.turnUid == (mark == 'X' ? a.oUid : a.xUid));
+    }
+    function validMove(id, a, b) {
+      let cell = b.lastCell;
+      let mark = request.auth.uid == a.xUid ? 'X' : 'O';
+      return live(a.updatedAt, 10) && a.turnUid == request.auth.uid
+        && b.diff(a).affectedKeys().hasOnly(['board','turnUid','status','winnerUid','revision','lastCell','updatedAt'])
+        && b.board.diff(a.board).affectedKeys().hasOnly([cell])
+        && cell in a.board && a.board[cell] == '' && b.board[cell] == mark
+        && outcome(id, a, b, mark);
+    }
+    function validExit(a, b) {
+      return b.diff(a).affectedKeys().hasOnly(['status','turnUid','revision','updatedAt'])
+        && b.turnUid == null
+        && (b.status == 'abandoned' || (b.status == 'expired' && !live(a.updatedAt, 10)));
+    }
+    match /matches/{id} {
+      allow get: if google() && request.auth.uid in resource.data.playerIds;
+      allow create: if google() && newMatch(id, request.resource.data);
+      allow update: if google() && request.auth.uid in resource.data.playerIds
+        && resource.data.status == 'active' && request.resource.data.updatedAt == request.time
+        && request.resource.data.revision == resource.data.revision + 1
+        && (validExit(resource.data, request.resource.data) || validMove(id, resource.data, request.resource.data));
+    }
+  }
+}

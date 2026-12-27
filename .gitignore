@@ -13,3 +13,11 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Local Firebase dependencies, credentials and emulator logs
+node_modules/
+.firebase/
+firebase/functions/.env*
+!firebase/functions/.env.example
+*-debug.log
+.kotlin/

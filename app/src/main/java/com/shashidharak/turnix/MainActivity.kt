@@ -4,44 +4,54 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.tooling.preview.Preview
-import com.shashidharak.turnix.ui.theme.TurnixTheme
+import androidx.activity.viewModels
+import androidx.credentials.CredentialManager
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.NoCredentialException
+import kotlinx.coroutines.CancellationException
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.GoogleAuthProvider
+import kotlinx.coroutines.tasks.await
 
 class MainActivity : ComponentActivity() {
+    private val vm: TurnixViewModel by viewModels()
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppCheckSetup.install()
         enableEdgeToEdge()
         setContent {
-            TurnixTheme {
-                Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    Greeting(
-                        name = "Android",
-                        modifier = Modifier.padding(innerPadding)
-                    )
-                }
-            }
+            TurnixApp(vm, signIn = ::googleLogin, signOut = ::googleLogout)
         }
     }
-}
 
-@Composable
-fun Greeting(name: String, modifier: Modifier = Modifier) {
-    Text(
-        text = "Hello $name!",
-        modifier = modifier
-    )
-}
+    private suspend fun googleLogin() {
+        val option = GetSignInWithGoogleOption.Builder(getString(R.string.default_web_client_id)).build()
+        val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
+        val credential = try {
+            CredentialManager.create(this).getCredential(context = this, request = request).credential
+        } catch (_: NoCredentialException) {
+            vm.showMessage("No Google account was available. Add a Google account to this device and try again.")
+            return
+        }
+        require(credential is CustomCredential && credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+            "Select a Google account."
+        }
+        val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
+        FirebaseAuth.getInstance().signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+    }
 
-@Preview(showBackground = true)
-@Composable
-fun GreetingPreview() {
-    TurnixTheme {
-        Greeting("Android")
+    private suspend fun googleLogout() {
+        if (!vm.signOut()) return
+        try {
+            CredentialManager.create(this).clearCredentialState(ClearCredentialStateRequest())
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            vm.showMessage("Signed out. The device could not clear its Google account selection.")
+        }
     }
 }
