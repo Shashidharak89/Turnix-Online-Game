@@ -1,9 +1,14 @@
 package com.shashidharak.turnix
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -105,9 +110,12 @@ internal fun ArenaOnline(vm: TurnixViewModel, leave: () -> Unit) {
                 deferred && !vm.battleClaimed -> "Verified victory · reward ready to claim"
                 won -> "+10 coins"
                 else -> "No coins awarded"
-            }
+            },
+            eventKey = if (won && !battle.cached) "arena_win_${battle.id}" else null,
+            showRewardCoin = won && !battle.cached && (!deferred || vm.battleClaimed),
+            rewardKey = if (won && !battle.cached && (!deferred || vm.battleClaimed)) "arena_coin_${battle.id}" else null
         )
-        ArenaContent(battle.game, state, side, false, false) {}
+        ArenaContent(battle.game, state, side, false, false, boardKey = "online_${battle.id}") {}
         if (deferred && !vm.battleClaimed && !battle.cached) {
             Action("Claim +10 coins", vm::claimBattle, !vm.busy)
         }
@@ -122,7 +130,7 @@ internal fun ArenaOnline(vm: TurnixViewModel, leave: () -> Unit) {
         turn -> "Your turn"
         else -> "Opponent’s turn"
     }, "${seconds.toString().padStart(2, '0')}s")
-    ArenaContent(battle.game, state, side, turn && !vm.busy && !battle.cached && seconds > 0, vm.haptics, vm::move)
+    ArenaContent(battle.game, state, side, turn && !vm.busy && !battle.cached && seconds > 0, vm.haptics, boardKey = "online_${battle.id}", onAction = vm::move)
     if (seconds == 0L) Action("End expired match", { vm.leave(true) }, !vm.busy && !battle.cached)
     Action("Leave battle", leave, !vm.busy, ButtonKind.Secondary)
 }
@@ -141,29 +149,42 @@ internal fun ArenaPractice(vm: TurnixViewModel) {
         1 -> "Victory!"
         2 -> "Computer wins"
         else -> "Draw"
-    }, state.winner == 1, "Practice · No coins awarded")
+    }, state.winner == 1, "Practice · No coins awarded",
+        eventKey = if (state.winner == 1) "arena_practice_${vm.selectedGame.id}_${state.ply}" else null)
     else {
         Players("X", "Computer", !vm.botThinking)
         TurnBanner(if (vm.botThinking) "Computer is thinking…" else "Your turn", "Practice")
     }
-    ArenaContent(vm.selectedGame, state, 1, !vm.botThinking && !state.ended, vm.haptics, vm::arenaMove)
+    ArenaContent(vm.selectedGame, state, 1, !vm.botThinking && !state.ended, vm.haptics, boardKey = "practice_${vm.selectedGame.id}", onAction = vm::arenaMove)
     Action(if (state.ended) "Play again" else "Restart practice", vm::resetBot)
     if (state.ended) Action("Back to home", { vm.go(Page.Home) }, kind = ButtonKind.Secondary)
 }
 
 @Composable
-private fun EndSummary(title: String, victory: Boolean, detail: String) {
+private fun EndSummary(title: String, victory: Boolean, detail: String,
+                       eventKey: String? = null, showRewardCoin: Boolean = false, rewardKey: String? = null) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        StatusBadge(victory, 76)
+        StatusBadge(victory, 76,
+            mode = if (eventKey != null) PlaybackMode.ON_EVENT else PlaybackMode.STATIC,
+            eventKey = eventKey, victory = true)
         CenteredTitle(title)
-        Text(detail, color = if (victory) Gold else Muted, fontWeight = FontWeight.Bold)
+        if (showRewardCoin) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                MotionIcon(TurnixIcon.Coin, Modifier.size(22.dp),
+                    mode = if (rewardKey != null) PlaybackMode.ON_EVENT else PlaybackMode.STATIC,
+                    eventKey = rewardKey)
+                Text(detail, color = Gold, fontWeight = FontWeight.Bold)
+            }
+        } else {
+            Text(detail, color = if (victory) Gold else Muted, fontWeight = FontWeight.Bold)
+        }
     }
 }
 
 @Composable
 private fun ArenaContent(game: GameKind, s: ArenaState, side: Int, enabled: Boolean,
-                         haptics: Boolean, onAction: (Int) -> Unit) {
+                         haptics: Boolean, boardKey: String = game.id, onAction: (Int) -> Unit) {
     val feedback = LocalHapticFeedback.current
     val legal = if (enabled) Arena.legal(game,s) else emptyList()
     val tap: (Int) -> Unit = { action ->
@@ -173,16 +194,20 @@ private fun ArenaContent(game: GameKind, s: ArenaState, side: Int, enabled: Bool
         }
     }
     when (game) {
-        GameKind.ConnectFour -> ConnectBoard(s, legal, tap)
-        GameKind.HeroDuel -> HeroBoard(s, side, legal, tap)
-        GameKind.NumberDuel -> NumberBoard(s, legal, tap)
-        GameKind.Dots -> DotsBoard(s, legal, tap)
+        GameKind.ConnectFour -> ConnectBoard(s, legal, boardKey, tap)
+        GameKind.HeroDuel -> HeroBoard(s, side, legal, boardKey, tap)
+        GameKind.NumberDuel -> NumberBoard(s, legal, boardKey, tap)
+        GameKind.Dots -> DotsBoard(s, legal, boardKey, tap)
         else -> Unit
     }
 }
 
 @Composable
-private fun ConnectBoard(s: ArenaState, legal: List<Int>, tap: (Int) -> Unit) {
+private fun ConnectBoard(s: ArenaState, legal: List<Int>, boardKey: String, tap: (Int) -> Unit) {
+    val motionEnabled = LocalMotionEnabled.current
+    val appResumed = LocalAppResumed.current
+    val session = LocalMotionSession.current
+    val initialCells = remember(boardKey) { s.cells.toList() }
     CenteredText("Choose a column")
     CardBox(padding = 6) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -196,10 +221,33 @@ private fun ConnectBoard(s: ArenaState, legal: List<Int>, tap: (Int) -> Unit) {
                     repeat(5) { row ->
                         val cell = row * 6 + column
                         val mark = s.cells[cell]
-                        val drop by animateDpAsState(if (mark == 0) (-28).dp else 0.dp,
-                            animationSpec = tween(durationMillis = 220), label = "Disc drop")
+                        val isNew = mark != 0 && initialCells.getOrNull(cell) != mark
+                        val eventKey = "c4:$boardKey:$cell:$mark"
+                        val shouldDrop = isNew && motionEnabled && appResumed && remember(eventKey) { session.consumeEvent(eventKey) }
+                        val dropFraction = remember(eventKey, shouldDrop) { Animatable(if (shouldDrop) 0f else 1f) }
+                        LaunchedEffect(eventKey, shouldDrop) {
+                            if (shouldDrop) {
+                                dropFraction.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = keyframes {
+                                        durationMillis = 380
+                                        0f at 0
+                                        1.06f at 266
+                                        0.97f at 330
+                                        1f at 380
+                                    }
+                                )
+                            } else {
+                                dropFraction.snapTo(1f)
+                            }
+                        }
+                        val startY = -(row + 1) * 44f
                         Box(Modifier.fillMaxWidth(.9f).aspectRatio(1f).clip(CircleShape).background(Bg)) {
-                            if (mark != 0) Box(Modifier.fillMaxSize().offset(y = drop).clip(CircleShape)
+                            if (mark != 0) Box(Modifier.fillMaxSize()
+                                .graphicsLayer {
+                                    translationY = startY * (1f - dropFraction.value) * density
+                                }
+                                .clip(CircleShape)
                                 .background(markColor(mark)).then(if (cell in s.line)
                                     Modifier.border(2.dp, White, CircleShape) else Modifier))
                         }
@@ -212,7 +260,7 @@ private fun ConnectBoard(s: ArenaState, legal: List<Int>, tap: (Int) -> Unit) {
 }
 
 @Composable
-private fun HeroBoard(s: ArenaState, side: Int, legal: List<Int>, tap: (Int) -> Unit) {
+private fun HeroBoard(s: ArenaState, side: Int, legal: List<Int>, boardKey: String, tap: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(side,3-side).forEachIndexed { n, player ->
             val i = (player - 1) * 3
@@ -223,7 +271,16 @@ private fun HeroBoard(s: ArenaState, side: Int, legal: List<Int>, tap: (Int) -> 
                 LinearProgressIndicator(progress = { hp }, color = markColor(player))
                 Text("HP ${s.stats[i]} / 80", color = markColor(player))
                 Text("Energy ${s.stats[i + 1]} / 3", color = Muted, fontSize = 12.sp)
-                if (s.stats[i+2] == 1) Text("Guard active", color = Violet, fontSize = 12.sp)
+                if (s.stats[i+2] == 1) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        HeroGuardAnimated(
+                            modifier = Modifier.size(18.dp),
+                            mode = PlaybackMode.ON_EVENT,
+                            eventKey = "guard:$boardKey:$player:${s.ply}"
+                        )
+                        Text("Guard active", color = Violet, fontSize = 12.sp)
+                    }
+                }
             }
         }
     }
@@ -251,12 +308,42 @@ private fun HeroBoard(s: ArenaState, side: Int, legal: List<Int>, tap: (Int) -> 
 }
 
 @Composable
-private fun NumberBoard(s: ArenaState, legal: List<Int>, tap: (Int) -> Unit) {
+private fun NumberBoard(s: ArenaState, legal: List<Int>, boardKey: String, tap: (Int) -> Unit) {
+    val motionEnabled = LocalMotionEnabled.current
+    val appResumed = LocalAppResumed.current
+    val session = LocalMotionSession.current
+    val lastDelta = s.recent.lastOrNull()
+    val deltaKey = "nd:$boardKey:${s.ply}:$lastDelta"
+    val shouldFloat = lastDelta != null && s.ply > 0 && motionEnabled && appResumed &&
+        remember(deltaKey) { session.consumeEvent(deltaKey) }
+    val deltaOffset = remember(deltaKey, shouldFloat) { Animatable(if (shouldFloat) 10f else 0f) }
+    val deltaAlpha = remember(deltaKey, shouldFloat) { Animatable(if (shouldFloat) 0.25f else 1f) }
+    LaunchedEffect(deltaKey, shouldFloat) {
+        if (shouldFloat) {
+            deltaOffset.animateTo(0f, tween(300, easing = FastOutSlowInEasing))
+            deltaAlpha.animateTo(1f, tween(220, easing = FastOutSlowInEasing))
+        } else {
+            deltaOffset.snapTo(0f)
+            deltaAlpha.snapTo(1f)
+        }
+    }
     Column(Modifier.fillMaxWidth().clip(FeatureShape).background(BannerBrush).padding(18.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         CenteredText("SHARED TOTAL")
         Text(s.stats[0].toString(), fontSize = 48.sp, fontWeight = FontWeight.Black)
         Text("Target 21", color = Gold, fontWeight = FontWeight.Bold)
+        if (lastDelta != null) {
+            Text(
+                "+$lastDelta",
+                color = Mint,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp,
+                modifier = Modifier.graphicsLayer {
+                    translationY = deltaOffset.value * density
+                    alpha = deltaAlpha.value
+                }
+            )
+        }
         Spacer(Modifier.height(10.dp))
         val progress by animateFloatAsState(s.stats[0] / 21f, label = "Total")
         LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
@@ -274,7 +361,24 @@ private fun NumberBoard(s: ArenaState, legal: List<Int>, tap: (Int) -> Unit) {
 }
 
 @Composable
-private fun DotsBoard(s: ArenaState, legal: List<Int>, tap: (Int) -> Unit) {
+private fun DotsBoard(s: ArenaState, legal: List<Int>, boardKey: String, tap: (Int) -> Unit) {
+    val motionEnabled = LocalMotionEnabled.current
+    val appResumed = LocalAppResumed.current
+    val session = LocalMotionSession.current
+    val initialEdges = remember(boardKey) { s.cells.toList() }
+    val edgeProgress = remember(boardKey) { List(12) { Animatable(1f) } }
+    LaunchedEffect(s.cells, boardKey) {
+        repeat(12) { edge ->
+            val owner = s.cells[edge]
+            if (owner != 0 && initialEdges.getOrNull(edge) != owner) {
+                val eventKey = "dots:$boardKey:$edge:$owner"
+                if (motionEnabled && appResumed && session.consumeEvent(eventKey)) {
+                    edgeProgress[edge].snapTo(0f)
+                    edgeProgress[edge].animateTo(1f, tween(220, easing = FastOutSlowInEasing))
+                }
+            }
+        }
+    }
     CenteredText("Mint ${s.stats.count { it == 1 }}  ·  Violet ${s.stats.count { it == 2 }}")
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         BoxWithConstraints(Modifier.widthIn(max = 300.dp).fillMaxWidth().aspectRatio(1f)
@@ -292,10 +396,15 @@ private fun DotsBoard(s: ArenaState, legal: List<Int>, tap: (Int) -> Unit) {
                     val horizontal = edge < 6
                     val row = if (horizontal) edge / 2 else (edge-6) / 3
                     val col = if (horizontal) edge % 2 else (edge-6) % 3
-                    drawLine(if (s.cells[edge] == 0) Line else markColor(s.cells[edge]),
-                        Offset(dx * col,dy * row),
-                        Offset(dx * (col + if (horizontal) 1 else 0), dy * (row + if (horizontal) 0 else 1)),
-                        strokeWidth = if (s.cells[edge] == 0) 2.dp.toPx() else 4.dp.toPx())
+                    val start = Offset(dx * col, dy * row)
+                    val fullEnd = Offset(dx * (col + if (horizontal) 1 else 0), dy * (row + if (horizontal) 0 else 1))
+                    if (s.cells[edge] == 0) {
+                        drawLine(Line, start, fullEnd, strokeWidth = 2.dp.toPx())
+                    } else {
+                        val p = edgeProgress[edge].value.coerceIn(0f, 1f)
+                        val end = Offset(start.x + (fullEnd.x - start.x) * p, start.y + (fullEnd.y - start.y) * p)
+                        drawLine(markColor(s.cells[edge]), start, end, strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round)
+                    }
                 }
                 repeat(9) { dot -> drawCircle(White,3.dp.toPx(),Offset(dx*(dot%3),dy*(dot/3))) }
             }
@@ -330,19 +439,23 @@ internal fun FleetScreen(vm: TurnixViewModel) {
         return
     }
     if (fleet.winner != 0) EndSummary(if (fleet.winner == 1) "Victory!" else "Computer wins",
-        fleet.winner == 1, "Practice · No coins awarded")
+        fleet.winner == 1, "Practice · No coins awarded",
+        eventKey = if (fleet.winner == 1) "fleet_practice_win_${fleet.hits.size}" else null)
     else TurnBanner(if (vm.botThinking) "Computer is aiming…" else "Your turn", "Practice")
     Text("Enemy waters · ${fleet.hits.size} / 4 hits", fontWeight = FontWeight.Bold)
     SeaGrid(emptySet(), fleet.shots, fleet.hits, null,
-        if (vm.botThinking || fleet.winner != 0) emptySet() else (0..15).toSet() - fleet.shots, vm::fleetShot)
+        if (vm.botThinking || fleet.winner != 0) emptySet() else (0..15).toSet() - fleet.shots, vm::fleetShot,
+        boardKey = "fleet_p_enemy")
     Text("Your fleet", fontWeight = FontWeight.Bold)
-    SeaGrid(fleet.fleet.occupied, fleet.enemyShots, fleet.enemyHits, null, emptySet()) {}
+    SeaGrid(fleet.fleet.occupied, fleet.enemyShots, fleet.enemyHits, null, emptySet(), {}, boardKey = "fleet_p_self")
     Action(if (fleet.winner == 0) "Restart practice" else "Play again", vm::resetBot)
 }
 
 @Composable
 private fun SeaGrid(ships: Set<Int>, shots: Set<Int>, hits: Set<Int>, selected: Int?,
-                    enabled: Set<Int>, tap: (Int) -> Unit) {
+                    enabled: Set<Int>, tap: (Int) -> Unit, boardKey: String? = null) {
+    val initialShots = remember(boardKey) { shots.toSet() }
+    val initialHits = remember(boardKey) { hits.toSet() }
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Column(Modifier.widthIn(max = 270.dp).fillMaxWidth().clip(CardShape).background(Panel).padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -351,13 +464,27 @@ private fun SeaGrid(ships: Set<Int>, shots: Set<Int>, hits: Set<Int>, selected: 
                     val cell = row*4+col
                     val label = "${'A'+row}${col+1}"
                     val state = when (cell) { in hits -> "Hit"; in shots -> "Miss"; in ships -> "Ship"; else -> "" }
+                    val isNewHit = boardKey != null && cell in hits && cell !in initialHits
+                    val isNewMiss = boardKey != null && cell in shots && cell !in hits && cell !in initialShots
                     Box(Modifier.weight(1f).aspectRatio(1f).clip(CardShape)
                         .background(when (cell) { in hits -> Danger; in ships -> Active; selected -> Line; else -> Bg })
                         .semantics { contentDescription = "$label $state".trim() }
                         .clickable(enabled = cell in enabled, role = Role.Button) { tap(cell) },
                         contentAlignment = Alignment.Center) {
-                        Text(when (cell) { in hits -> "×"; in shots -> "•"; in ships -> "▬"; else -> label },
-                            color = if (cell in hits) Pink else if (cell in ships) Mint else Muted, fontSize = 13.sp)
+                        when {
+                            cell in hits -> BattleshipHitAnimated(
+                                modifier = Modifier.fillMaxSize(0.62f),
+                                mode = if (isNewHit) PlaybackMode.ON_EVENT else PlaybackMode.STATIC,
+                                eventKey = if (isNewHit) "$boardKey:hit:$cell" else null
+                            )
+                            cell in shots -> BattleshipMissAnimated(
+                                modifier = Modifier.fillMaxSize(0.62f),
+                                mode = if (isNewMiss) PlaybackMode.ON_EVENT else PlaybackMode.STATIC,
+                                eventKey = if (isNewMiss) "$boardKey:miss:$cell" else null
+                            )
+                            else -> Text(if (cell in ships) "▬" else label,
+                                color = if (cell in ships) Mint else Muted, fontSize = 13.sp)
+                        }
                     }
                 }
             }
@@ -366,17 +493,39 @@ private fun SeaGrid(ships: Set<Int>, shots: Set<Int>, hits: Set<Int>, selected: 
 }
 
 @Composable
-internal fun CheckinScreen(vm: TurnixViewModel, streak: () -> Unit) {
+internal fun CheckinScreen(vm: TurnixViewModel, visitKey: Int, streak: () -> Unit) {
     val day = vm.today.toEpochDay()
     val credited = vm.checkin.day == day
     val count = vm.checkin.effective(day)
     val cycle = Checkin.cycle(if (credited) count else vm.checkin.next(day))
     Column(Modifier.fillMaxWidth().clip(FeatureShape).background(BannerBrush).padding(18.dp),
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        Coin(58)
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (credited) {
+            MotionIcon(
+                TurnixIcon.Coin,
+                modifier = Modifier.size(58.dp),
+                mode = PlaybackMode.ON_EVENT,
+                eventKey = "checkin_coin_$day"
+            )
+        } else {
+            MotionIcon(
+                TurnixIcon.StreakFlameGold,
+                modifier = Modifier.size(58.dp),
+                mode = PlaybackMode.ONCE_PER_VISIT,
+                visitKey = visitKey,
+                isActive = count > 0,
+                contentDescription = if (count > 0) "Active streak flame" else "Inactive streak flame"
+            )
+        }
         CenteredTitle(if (credited) "$count-day streak" else "Day $cycle reward")
-        CenteredText(if (credited) "+${Checkin.reward(cycle)} coins credited today"
-            else "+${Checkin.reward(cycle)} coins after verified check-in")
+        if (credited) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                StatusBadge(true, 22, mode = PlaybackMode.ON_EVENT, eventKey = "checkin_ok_$day")
+                Text("+${Checkin.reward(cycle)} coins credited today", color = Muted, fontSize = 13.sp)
+            }
+        } else {
+            CenteredText("+${Checkin.reward(cycle)} coins after verified check-in")
+        }
     }
     Text("Seven-day reward cycle", fontSize = 18.sp, fontWeight = FontWeight.Bold)
     (1..7).chunked(4).forEach { row ->
@@ -410,8 +559,18 @@ internal fun StreakScreen(vm: TurnixViewModel, back: () -> Unit) {
     val day = vm.today.toEpochDay()
     val streak = vm.checkin.effective(day)
     CardBox(color = Active) {
-        CenteredTitle("$streak days")
-        CenteredText("Continuous check-in streak")
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            MotionIcon(
+                TurnixIcon.StreakFlameGold,
+                modifier = Modifier.size(64.dp),
+                mode = PlaybackMode.CONTINUOUS_WHILE_ACTIVE,
+                isActive = streak > 0,
+                contentDescription = if (streak > 0) "Active streak flame" else "Inactive streak flame"
+            )
+            CenteredTitle("$streak days")
+            CenteredText(if (streak > 0) "Continuous check-in streak" else "Check in today to start a streak")
+        }
     }
     Info("Longest streak", "${vm.checkin.longest} days")
     Info("Cycle day", "${Checkin.cycle(streak)} / 7")
@@ -452,8 +611,16 @@ internal fun MissionsScreen(vm: TurnixViewModel) {
     if (board != null) {
         CenteredText("Resets ${board.window.end} at midnight IST")
         for (mission in board.missions) {
+            val done = mission.claimed || mission.count >= mission.target
             CardBox {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (done) {
+                        MissionCheckAnimated(
+                            modifier = Modifier.size(22.dp),
+                            mode = PlaybackMode.ON_EVENT,
+                            eventKey = "mission:${board.window.id}:${mission.index}:${mission.claimed}"
+                        )
+                    }
                     Text(mission.name, Modifier.weight(1f), fontWeight = FontWeight.Bold)
                     Text("+${mission.xp} XP", color = Gold, fontWeight = FontWeight.Bold)
                 }
@@ -475,20 +642,29 @@ internal fun MissionReward(mission: Mission?, back: () -> Unit) {
         Action("Back to missions", back)
         return
     }
-    EndSummary("Mission complete!", true, mission.name)
+    EndSummary("Mission complete!", true, mission.name, eventKey = "mission_reward_${mission.index}_${mission.xp}")
     CardBox(color = Active) { CenteredTitle("+${mission.xp} XP") }
     CenteredText("Awarded to your season. Your coin balance is unchanged.")
     Action("Back to missions", back)
 }
 
 @Composable
-private fun SeasonBanner(season: SeasonXp) {
+private fun SeasonBanner(season: SeasonXp, animateMedal: Boolean = false, visitKey: Int? = null) {
     val medal = Medal.from(season.xp)
     val next = Medal.entries.getOrNull(medal.ordinal+1)
     Column(Modifier.fillMaxWidth().clip(FeatureShape).background(BannerBrush).padding(14.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(season.id, color = Muted, fontSize = 12.sp)
-        Art(medal.art, Modifier.size(72.dp), "${medal.title} medal")
+        if (animateMedal) {
+            MedalAnimated(
+                medal = medal,
+                modifier = Modifier.size(72.dp),
+                mode = PlaybackMode.ONCE_PER_VISIT,
+                visitKey = visitKey
+            )
+        } else {
+            Art(medal.art, Modifier.size(72.dp), "${medal.title} medal")
+        }
         Text(medal.title, color = Gold, fontWeight = FontWeight.ExtraBold, fontSize = 24.sp)
         Text("${season.xp} XP", fontWeight = FontWeight.Bold)
         if (next != null) {
@@ -500,11 +676,11 @@ private fun SeasonBanner(season: SeasonXp) {
 }
 
 @Composable
-internal fun SeasonScreen(vm: TurnixViewModel, navigate: (Page) -> Unit) {
+internal fun SeasonScreen(vm: TurnixViewModel, visitKey: Int, navigate: (Page) -> Unit) {
     val current = TurnixCalendar.season(vm.today)
     if (vm.progressionBusy) Loading("Loading season…")
     else if (vm.progressionError) Action("Retry season", vm::refreshProgression, kind = ButtonKind.Secondary)
-    else SeasonBanner(vm.seasons.firstOrNull { it.id == current } ?: SeasonXp(current,0))
+    else SeasonBanner(vm.seasons.firstOrNull { it.id == current } ?: SeasonXp(current,0), animateMedal = true, visitKey = visitKey)
     val start = TurnixCalendar.seasonStart(vm.today)
     CenteredText("$start – ${start.plusMonths(3).minusDays(1)} · IST")
     Text("Ranks this quarter", fontWeight = FontWeight.Bold)
@@ -577,7 +753,10 @@ internal fun OnlineFleet(vm: TurnixViewModel, leave: () -> Unit) {
             win && !vm.battleClaimed -> "Verified victory · reward ready to claim"
             win -> "+10 coins"
             else -> "No coins awarded"
-        })
+        },
+            eventKey = if (win) "fleet_win_${battle.id}" else null,
+            showRewardCoin = win && vm.battleClaimed,
+            rewardKey = if (win && vm.battleClaimed) "fleet_coin_${battle.id}" else null)
         if (win && !vm.battleClaimed) Action("Claim +10 coins", vm::claimBattle, !vm.busy)
         Action("Play again", { vm.findMatch(GameKind.Battleship) }, !vm.busy && !battle.cached && (!win || vm.battleClaimed))
         Action("Back to home", { vm.go(Page.Home) }, !vm.busy, ButtonKind.Secondary)
@@ -607,10 +786,10 @@ internal fun OnlineFleet(vm: TurnixViewModel, leave: () -> Unit) {
         SeaGrid(emptySet(),mine.keys,mine.filterValues { it == 2 }.keys,
             pending.takeIf { ownTurn && fleet.phase == "resolve" },
             if (enabled && ownTurn && fleet.phase == "shot") (0..15).toSet()-mine.keys else emptySet(),
-            vm::shootOnlineFleet)
+            vm::shootOnlineFleet, boardKey = "fleet_o_enemy_${battle.id}")
         Text("Your fleet",fontWeight = FontWeight.Bold)
         SeaGrid(vm.onlineFleetCells,theirs.keys,theirs.filterValues { it == 2 }.keys,
-            pending.takeIf { !ownTurn && fleet.phase == "resolve" },emptySet()) {}
+            pending.takeIf { !ownTurn && fleet.phase == "resolve" },emptySet(), {}, boardKey = "fleet_o_self_${battle.id}")
         if (defend) Action("Confirm shot",vm::resolveOnlineFleet)
     }
     if (seconds == 0L) Action("End expired match",{ vm.leave(true) },!vm.busy && !battle.cached)

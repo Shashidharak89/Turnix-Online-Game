@@ -76,6 +76,10 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
     var returnPage by rememberSaveable { mutableStateOf(Page.Home) }
     val page = vm.page
     val battle = vm.match
+    val systemAnimatorEnabled = rememberSystemAnimatorEnabled()
+    val appResumed = rememberIsAppResumed()
+    val motionEnabled = vm.animationsEnabled && systemAnimatorEnabled
+    val pageVisit = remember(page) { vm.motionSession.onPageChanged(page) }
     val activeBattle = page == Page.Online && battle?.status == "active"
     val accountNavigation = !vm.busy && page != Page.Queue && !activeBattle &&
         !(page == Page.Online && battle == null)
@@ -110,6 +114,11 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
     }
     BackHandler(menuOpen || page !in listOf(Page.Home, Page.Login, Page.Loading)) { back() }
 
+    CompositionLocalProvider(
+        LocalMotionEnabled provides motionEnabled,
+        LocalAppResumed provides appResumed,
+        LocalMotionSession provides vm.motionSession
+    ) {
     MaterialTheme(colorScheme = darkColorScheme(
         primary = Mint, onPrimary = Bg, secondary = Violet, background = Bg,
         surface = Panel, onSurface = White, onBackground = White, outline = Line,
@@ -149,7 +158,7 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
                         }
                         if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                         when (page) {
-                            Page.Login -> Login(loginBusy) {
+                            Page.Login -> Login(loginBusy, pageVisit) {
                                 scope.launch {
                                     loginBusy = true
                                     try {
@@ -166,7 +175,7 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
                                 }
                             }
                             Page.Loading -> {
-                                Brand(100)
+                                Brand(100, logoMode = PlaybackMode.ON_EVENT, isColdLaunch = true)
                                 if (vm.accountError) {
                                     Action("Retry", vm::retryAccount)
                                     Action("Sign out", { scope.launch { signOut() } }, kind = ButtonKind.Danger)
@@ -185,19 +194,19 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
                                 GameKind.Battleship -> FleetScreen(vm)
                                 else -> ArenaPractice(vm)
                             }
-                            Page.Coins -> Wallet(vm.profile.coins, vm.profileCached, vm.busy,
+                            Page.Coins -> Wallet(vm.profile.coins, vm.profileCached, vm.busy, pageVisit,
                                 { vm.findMatch(GameKind.TicTacToe) }, { navigate(Page.History) }, { navigate(Page.Checkin) })
                             Page.History -> History(vm)
                             Page.Profile -> ProfileScreen(vm.profile, vm.checkin.effective(vm.today.toEpochDay()), ::navigate)
-                            Page.Settings -> Settings(vm.haptics, vm::setVibration, ::navigate) {
+                            Page.Settings -> Settings(vm.haptics, vm::setVibration, vm.animationsEnabled, vm::setAnimations, ::navigate) {
                                 scope.launch { signOut() }
                             }
                             Page.Privacy -> Privacy()
                             Page.About -> About()
-                            Page.Checkin -> CheckinScreen(vm) { navigate(Page.Streak) }
+                            Page.Checkin -> CheckinScreen(vm, pageVisit) { navigate(Page.Streak) }
                             Page.Streak -> StreakScreen(vm) { navigate(Page.Checkin) }
                             Page.Missions -> MissionsScreen(vm)
-                            Page.Season -> SeasonScreen(vm, ::navigate)
+                            Page.Season -> SeasonScreen(vm, pageVisit, ::navigate)
                             Page.Medals -> MedalArchive(vm)
                             Page.Calendar -> SeasonCalendar(vm.today)
                             Page.MissionReward -> MissionReward(vm.missionReward) { vm.go(Page.Missions) }
@@ -235,6 +244,7 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
                 dismissButton = { TextButton(onClick = { confirmLeave = false }) { Text("Keep playing") } }
             )
         }
+    }
     }
 }
 
@@ -322,9 +332,9 @@ private fun BottomTabs(page: Page, enabled: Boolean, onSelect: (Page) -> Unit) {
 }
 
 @Composable
-private fun Login(busy: Boolean, signIn: () -> Unit) {
+private fun Login(busy: Boolean, visitKey: Int, signIn: () -> Unit) {
     Spacer(Modifier.height(66.dp))
-    Brand(124)
+    Brand(124, logoMode = PlaybackMode.ONCE_PER_VISIT, visitKey = visitKey, logoDurationMs = 750)
     Spacer(Modifier.height(25.dp))
     CenteredTitle("Your next rival awaits.")
     CenteredText("Play, compete and progress.")
@@ -443,11 +453,13 @@ private fun Queue(vm: TurnixViewModel) {
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Box(Modifier.size(228.dp), contentAlignment = Alignment.Center) {
             Art(R.drawable.turnix_search_disc, Modifier.size(222.dp))
-            if (seconds > 0) {
+            if (seconds > 0 && LocalMotionEnabled.current && LocalAppResumed.current) {
                 val transition = rememberInfiniteTransition(label = "Queue")
                 val angle by transition.animateFloat(0f, 360f,
-                    infiniteRepeatable(tween(2600, easing = LinearEasing)), label = "Search arc")
+                    infiniteRepeatable(tween(1500, easing = LinearEasing)), label = "Search arc")
                 Art(R.drawable.turnix_search_arc, Modifier.fillMaxSize().rotate(angle))
+            } else if (seconds > 0) {
+                Art(R.drawable.turnix_search_arc, Modifier.fillMaxSize())
             }
         }
     }
@@ -490,7 +502,9 @@ private fun Online(vm: TurnixViewModel, confirm: () -> Unit) {
         }
         Result(if (battle.cached) "Reconnecting…" else title, battle.board, battle.line,
             won && !battle.cached, !battle.cached && !vm.busy, { vm.findMatch() },
-            { vm.go(Page.Home) }, if (battle.cached) "Waiting for the server to confirm the result." else null)
+            { vm.go(Page.Home) }, if (battle.cached) "Waiting for the server to confirm the result." else null,
+            eventKey = if (won && !battle.cached) "ttt_win_${battle.id}" else null,
+            rewardKey = if (won && !battle.cached) "ttt_coin_${battle.id}" else null)
         return
     }
 
@@ -506,7 +520,7 @@ private fun Online(vm: TurnixViewModel, confirm: () -> Unit) {
         else -> "Opponent’s turn"
     }, "${seconds.toString().padStart(2, '0')}s")
     Board(battle.board, enabled = myTurn && !vm.busy && !battle.cached && seconds > 0,
-        haptics = vm.haptics, onTap = vm::move)
+        haptics = vm.haptics, boardKey = "online_${battle.id}", onTap = vm::move)
     CenteredText("Take turns placing one mark.")
     if (seconds == 0L) Action("End expired match", { vm.leave(true) }, !vm.busy && !battle.cached)
     Action("Leave battle", confirm, !vm.busy, ButtonKind.Secondary)
@@ -518,12 +532,13 @@ private fun Practice(vm: TurnixViewModel) {
     if (TicTacToe.done(board)) {
         val winner = TicTacToe.winner(board)
         Result(when (winner) { "X" -> "Victory!"; "O" -> "Computer wins"; else -> "Draw" },
-            board, TicTacToe.winningLine(board), false, true, vm::resetBot, { vm.go(Page.Home) })
+            board, TicTacToe.winningLine(board), false, true, vm::resetBot, { vm.go(Page.Home) },
+            eventKey = if (winner == "X") "ttt_practice_win_${board.joinToString("")}" else null)
         return
     }
     Players("X", "Computer", !vm.botThinking)
     TurnBanner(if (vm.botThinking) "Computer is thinking…" else stringResource(R.string.brand_slogan), null)
-    Board(board, enabled = !vm.botThinking, haptics = vm.haptics, onTap = vm::botMove)
+    Board(board, enabled = !vm.botThinking, haptics = vm.haptics, boardKey = "practice_ttt", onTap = vm::botMove)
     CenteredText("Medium difficulty · Practice mode")
     Action("Restart practice", vm::resetBot, kind = ButtonKind.Secondary)
 }
@@ -545,7 +560,18 @@ private fun PlayerTile(mark: String, name: String, selected: Boolean, modifier: 
             Mark(mark, Modifier.size(24.dp))
             Text(name, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        Text(if (selected) "Your turn" else "Waiting", fontSize = 12.sp, color = if (selected) Mint else Muted)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (selected) {
+                MotionIcon(
+                    TurnixIcon.TurnActive,
+                    modifier = Modifier.size(12.dp),
+                    mode = PlaybackMode.CONTINUOUS_WHILE_ACTIVE,
+                    isActive = true,
+                    contentDescription = "Active turn"
+                )
+            }
+            Text(if (selected) "Your turn" else "Waiting", fontSize = 12.sp, color = if (selected) Mint else Muted)
+        }
     }
 }
 
@@ -561,14 +587,19 @@ internal fun TurnBanner(title: String, time: String?) {
 
 @Composable
 internal fun Result(title: String, board: List<String>, line: List<Int>, reward: Boolean,
-                   playEnabled: Boolean, play: () -> Unit, home: () -> Unit, notice: String? = null) {
+                   playEnabled: Boolean, play: () -> Unit, home: () -> Unit, notice: String? = null,
+                   eventKey: String? = null, rewardKey: String? = null) {
     Column(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        StatusBadge(reward || title == "Victory!", 92)
+        StatusBadge(reward || title == "Victory!", 92,
+            mode = if (eventKey != null) PlaybackMode.ON_EVENT else PlaybackMode.STATIC,
+            eventKey = eventKey, victory = true)
         Text(title, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
         if (reward) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Coin(27)
+                MotionIcon(TurnixIcon.Coin, Modifier.size(27.dp),
+                    mode = if (rewardKey != null) PlaybackMode.ON_EVENT else PlaybackMode.STATIC,
+                    eventKey = rewardKey)
                 Text("+10 coins", color = Gold, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             }
         } else Text(notice ?: "No coins awarded", color = Muted, fontSize = 14.sp, textAlign = TextAlign.Center)
@@ -582,11 +613,11 @@ internal fun Result(title: String, board: List<String>, line: List<Int>, reward:
 }
 
 @Composable
-private fun Wallet(coins: Long, cached: Boolean, busy: Boolean, find: () -> Unit, history: () -> Unit, checkin: () -> Unit) {
+private fun Wallet(coins: Long, cached: Boolean, busy: Boolean, visitKey: Int, find: () -> Unit, history: () -> Unit, checkin: () -> Unit) {
     Column(Modifier.fillMaxWidth().clip(FeatureShape).background(BannerBrush)
         .border(1.dp, Color(0xFF45416A), FeatureShape).padding(vertical = 19.dp, horizontal = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
-        Coin(66)
+        MotionIcon(TurnixIcon.Coin, Modifier.size(66.dp), mode = PlaybackMode.ONCE_PER_VISIT, visitKey = visitKey)
         Text(if (cached) "Last synced balance" else "Available balance", color = Muted, fontSize = 13.sp)
         Text(coins.toString(), color = Gold, fontSize = 48.sp, fontWeight = FontWeight.Black)
         Text("Virtual coins", color = Muted, fontSize = 12.sp)
@@ -672,7 +703,9 @@ private fun ProfileScreen(profile: Profile, streak: Int, navigate: (Page) -> Uni
 }
 
 @Composable
-private fun Settings(vibration: Boolean, toggle: (Boolean) -> Unit, navigate: (Page) -> Unit, signOut: () -> Unit) {
+private fun Settings(vibration: Boolean, toggle: (Boolean) -> Unit,
+                     animations: Boolean, toggleAnimations: (Boolean) -> Unit,
+                     navigate: (Page) -> Unit, signOut: () -> Unit) {
     Text("GAMEPLAY", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Muted)
     CardBox {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -681,6 +714,14 @@ private fun Settings(vibration: Boolean, toggle: (Boolean) -> Unit, navigate: (P
                 Text("Haptic feedback on moves", color = Muted, fontSize = 12.sp)
             }
             Switch(vibration, toggle, modifier = Modifier.semantics { contentDescription = "Move vibration" })
+        }
+        HorizontalDivider(color = Line, modifier = Modifier.padding(vertical = 6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Enable animations", fontWeight = FontWeight.Bold)
+                Text("Subtle icon and move effects", color = Muted, fontSize = 12.sp)
+            }
+            Switch(animations, toggleAnimations, modifier = Modifier.semantics { contentDescription = "Enable animations" })
         }
     }
     Spacer(Modifier.height(12.dp))
@@ -783,8 +824,11 @@ private fun MenuRow(label: String, icon: Int? = null, enabled: Boolean = true, a
 
 @Composable
 private fun Board(board: List<String>, line: List<Int> = emptyList(), enabled: Boolean = false,
-                  decorative: Boolean = false, haptics: Boolean = false, onTap: (Int) -> Unit = {}) {
+                  decorative: Boolean = false, haptics: Boolean = false, boardKey: String? = null,
+                  onTap: (Int) -> Unit = {}) {
     val feedback = LocalHapticFeedback.current
+    // Snapshot cells present when this board first mounted so reconnecting doesn't replay old moves.
+    val initialMarks = remember(boardKey) { board.toList() }
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Column(Modifier.widthIn(max = 350.dp).fillMaxWidth(if (decorative) 1f else .91f).aspectRatio(1f),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -794,7 +838,7 @@ private fun Board(board: List<String>, line: List<Int> = emptyList(), enabled: B
                         val index = row * 3 + column
                         val mark = board[index]
                         val highlight = index in line
-                        val scale by animateFloatAsState(if (mark.isBlank()) .74f else 1f, label = "Board mark")
+                        val isNewMove = boardKey != null && mark.isNotEmpty() && initialMarks.getOrNull(index) != mark
                         val shape = RoundedCornerShape(13.dp)
                         val cell = Modifier.weight(1f).fillMaxHeight().clip(shape)
                             .background(if (highlight) Active else Tile)
@@ -806,7 +850,18 @@ private fun Board(board: List<String>, line: List<Int> = emptyList(), enabled: B
                                 onTap(index)
                             } else Modifier)
                         Box(accessible, contentAlignment = Alignment.Center) {
-                            Mark(mark, Modifier.fillMaxSize(.74f).scale(scale))
+                            if (mark.isNotEmpty()) {
+                                if (isNewMove) {
+                                    TicTacToeMarkAnimated(
+                                        mark = mark,
+                                        modifier = Modifier.fillMaxSize(.74f),
+                                        mode = PlaybackMode.ON_EVENT,
+                                        eventKey = "$boardKey:$index:$mark"
+                                    )
+                                } else {
+                                    Mark(mark, Modifier.fillMaxSize(.74f))
+                                }
+                            }
                         }
                     }
                 }
@@ -816,21 +871,47 @@ private fun Board(board: List<String>, line: List<Int> = emptyList(), enabled: B
 }
 
 @Composable
-internal fun StatusBadge(success: Boolean, size: Int) {
-    Box(Modifier.size(size.dp).clip(CircleShape)
-        .background(if (success) Active else Tile)
-        .border(1.dp, if (success) Mint.copy(alpha = .7f) else Line, CircleShape),
-        contentAlignment = Alignment.Center) {
-        if (success) Art(R.drawable.turnix_check, Modifier.fillMaxSize(.65f))
-        else Mark("O", Modifier.fillMaxSize(.55f))
+internal fun StatusBadge(success: Boolean, size: Int,
+                         mode: PlaybackMode = PlaybackMode.STATIC,
+                         eventKey: String? = null,
+                         victory: Boolean = false) {
+    if (success && mode != PlaybackMode.STATIC) {
+        CheckBadgeAnimated(
+            modifier = Modifier.size(size.dp),
+            victory = victory,
+            mode = mode,
+            eventKey = eventKey
+        )
+    } else {
+        Box(Modifier.size(size.dp).clip(CircleShape)
+            .background(if (success) Active else Tile)
+            .border(1.dp, if (success) Mint.copy(alpha = .7f) else Line, CircleShape),
+            contentAlignment = Alignment.Center) {
+            if (success) Art(R.drawable.turnix_check, Modifier.fillMaxSize(.65f))
+            else Mark("O", Modifier.fillMaxSize(.55f))
+        }
     }
 }
 
 @Composable
-private fun Brand(size: Int, subtitle: String = stringResource(R.string.brand_slogan)) {
+private fun Brand(size: Int, subtitle: String = stringResource(R.string.brand_slogan),
+                  logoMode: PlaybackMode = PlaybackMode.STATIC,
+                  visitKey: Any? = null,
+                  logoDurationMs: Int = 950,
+                  isColdLaunch: Boolean = false) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Art(R.drawable.turnix_logo, Modifier.size(size.dp))
+        if (logoMode != PlaybackMode.STATIC || isColdLaunch) {
+            TurnixLogoAnimated(
+                modifier = Modifier.size(size.dp),
+                mode = logoMode,
+                visitKey = visitKey,
+                durationMs = logoDurationMs,
+                isColdLaunch = isColdLaunch
+            )
+        } else {
+            Art(R.drawable.turnix_logo, Modifier.size(size.dp))
+        }
         Art(R.drawable.turnix_wordmark, Modifier.width(174.dp).aspectRatio(300f / 65f),
             stringResource(R.string.app_name))
         Text(subtitle, color = if (subtitle.startsWith("Version")) Muted else Violet,

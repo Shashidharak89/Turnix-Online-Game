@@ -72,6 +72,8 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     var botBoard by mutableStateOf(List(9){""}); private set
     var botThinking by mutableStateOf(false); private set
     var haptics by mutableStateOf(prefs.getBoolean("haptics",true)); private set
+    var animationsEnabled by mutableStateOf(prefs.getBoolean("animations",true)); private set
+    val motionSession = MotionSessionState()
     var uid by mutableStateOf<String?>(null); private set
     private var profileListener: ListenerRegistration? = null
     private var sessionListener: ListenerRegistration? = null
@@ -90,6 +92,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     fun showMessage(s: String) { message=s }
     fun clearMessage() { message=null }
     fun setVibration(value: Boolean) { haptics=value; prefs.edit().putBoolean("haptics",value).apply() }
+    fun setAnimations(value: Boolean) { animationsEnabled=value; prefs.edit().putBoolean("animations",value).apply() }
     private fun stopListeners() {
         profileListener?.remove();sessionListener?.remove();matchListener?.remove();historyListener?.remove()
         profileListener=null;sessionListener=null;matchListener=null;historyListener=null
