@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -76,7 +77,7 @@ fun TurnixApp(vm:TurnixViewModel,signIn:suspend()->Unit,signOut:suspend()->Unit)
         ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=main,drawerContent={
             ModalDrawerSheet(drawerContainerColor=Panel){
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                    Row(verticalAlignment=Alignment.CenterVertically){Logo(48);Spacer(Modifier.width(12.dp));Text("Turnix",fontSize=28.sp,fontWeight=FontWeight.Bold)}
+                    Row(verticalAlignment=Alignment.CenterVertically){Logo(48);Spacer(Modifier.width(12.dp));Wordmark(132)}
                     Spacer(Modifier.height(12.dp))
                     Text(vm.profile.name,fontSize=20.sp,fontWeight=FontWeight.SemiBold)
                     Balance(vm.profile.coins)
@@ -114,8 +115,7 @@ fun TurnixApp(vm:TurnixViewModel,signIn:suspend()->Unit,signOut:suspend()->Unit)
                     when(vm.page){
                         Page.Login->{
                             Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.fillMaxWidth().padding(top=52.dp)){
-                                Logo(140);Spacer(Modifier.height(24.dp));Text("TURNIX",fontSize=40.sp,fontWeight=FontWeight.Black);Text("Your turn. Your victory.",color=Mint)
-                                Spacer(Modifier.height(36.dp));Text("Make your move.",fontSize=26.sp,fontWeight=FontWeight.Bold);Text("Quick duels. Real opponents.",color=Muted)
+                                BrandLockup(140)
                                 Spacer(Modifier.height(54.dp))
                                 Button(onClick={scope.launch{
                                     loginBusy=true
@@ -261,7 +261,7 @@ fun TurnixApp(vm:TurnixViewModel,signIn:suspend()->Unit,signOut:suspend()->Unit)
                             Secondary("Sign out",{scope.launch{signOut()}})
                         }
                         Page.About->{
-                            Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){Logo(96);Text("Turnix",fontSize=30.sp,fontWeight=FontWeight.Bold);Text("Version 1.0 · Tic Tac Toe",color=Muted)}
+                            Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){BrandLockup(96);Spacer(Modifier.height(12.dp));Text("Version 1.0 · Tic Tac Toe",color=Muted)}
                             Info("How to play","Take turns placing one mark. Complete a row, column or diagonal to win.")
                             Info("Online rewards","Verified online wins earn 10 coins. Draws, losses and abandoned matches earn nothing.")
                             Info("Practice","Challenge a medium computer opponent without affecting your coin balance.")
@@ -275,7 +275,35 @@ fun TurnixApp(vm:TurnixViewModel,signIn:suspend()->Unit,signOut:suspend()->Unit)
         if(confirmLeave)AlertDialog(onDismissRequest={confirmLeave=false},title={Text("Leave battle?")},text={Text("The match will end without a coin reward for either player.")},confirmButton={TextButton(onClick={confirmLeave=false;vm.leave()}){Text("Leave")}},dismissButton={TextButton(onClick={confirmLeave=false}){Text("Keep playing")}})
     }
 }
-@Composable private fun Logo(size:Int){Image(painterResource(R.drawable.turnix_logo),contentDescription="Turnix logo",modifier=Modifier.size(size.dp))}
+@Composable
+private fun BrandLockup(iconSize: Int) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Logo(iconSize)
+        Spacer(Modifier.height(12.dp))
+        Wordmark(220)
+        Text(
+            stringResource(R.string.brand_slogan),
+            color = Mint,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+private fun Logo(size: Int) {
+    Image(painterResource(R.drawable.turnix_logo), null, Modifier.size(size.dp))
+}
+
+@Composable
+private fun Wordmark(width: Int) {
+    Image(
+        painterResource(R.drawable.turnix_wordmark),
+        stringResource(R.string.app_name),
+        Modifier.width(width.dp).aspectRatio(300f / 65f)
+    )
+}
+
 @Composable private fun Mark(mark:String,size:Int){
     if(mark.isNotBlank())Image(painterResource(if(mark=="X")R.drawable.turnix_x else R.drawable.turnix_o),contentDescription=mark,modifier=Modifier.size(size.dp))
 }

@@ -8,10 +8,10 @@
             <InsightsFilterSettings>
               <option name="connection">
                 <ConnectionSetting>
-                  <option name="appId" value="PLACEHOLDER" />
-                  <option name="mobileSdkAppId" value="" />
-                  <option name="projectId" value="" />
-                  <option name="projectNumber" value="" />
+                  <option name="appId" value="com.shashidharak.turnix" />
+                  <option name="mobileSdkAppId" value="1:789147590352:android:fdde7242aaa41440c1c8d5" />
+                  <option name="projectId" value="turnix-battle" />
+                  <option name="projectNumber" value="789147590352" />
                 </ConnectionSetting>
               </option>
               <option name="signal" value="SIGNAL_UNSPECIFIED" />
