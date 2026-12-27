@@ -11,7 +11,19 @@ service cloud.firestore {
     function ledgerPath(uid, id) {
       return /databases/$(database)/documents/users/$(uid)/coinTransactions/$(id);
     }
-    function queuePath() { return /databases/$(database)/documents/matchmaking/ticTacToe; }
+    function queuePath(game) { return /databases/$(database)/documents/matchmaking/$(game); }
+    function gameOf(d) { return d.get('gameId', 'ticTacToe'); }
+    function knownGame(g) { return g in ['ticTacToe','connect_four','hero_duel','number_duel','dots_and_boxes','mini_battleship']; }
+    function waitingIn(uid, g) {
+      let s = get(sessionPath(uid)).data;
+      return s.state == 'waiting' && gameOf(s) == g;
+    }
+    function available(uid, g) {
+      let waiting = exists(sessionPath(uid)) && get(sessionPath(uid)).data.state == 'waiting';
+      let old = waiting ? gameOf(get(sessionPath(uid)).data) : g;
+      return freeToSearch(uid) && (old == g || !exists(queuePath(old))
+        || get(queuePath(old)).data.uid != uid || !live(get(queuePath(old)).data.queuedAt, 90));
+    }
     function identity(d) {
       return d.displayName == request.auth.token.get('name', 'Player')
         && d.email == request.auth.token.get('email', '')
@@ -20,7 +32,16 @@ service cloud.firestore {
     function live(t, seconds) { return request.time < t + duration.value(seconds, 's'); }
     function freeToSearch(uid) {
       return !exists(sessionPath(uid)) || get(sessionPath(uid)).data.state != 'matched'
-        || get(matchPath(get(sessionPath(uid)).data.matchId)).data.status != 'active';
+        || released(uid,get(sessionPath(uid)).data.matchId);
+    }
+    function released(uid,id) {
+      let p = matchPath(id);
+      return !exists(p) || (get(p).data.status != 'active' &&
+        (get(p).data.winnerUid != uid || !needsSeparateClaim(get(p).data) || exists(ledgerPath(uid,id))));
+    }
+    function needsSeparateClaim(m) {
+      return gameOf(m) == 'mini_battleship' || (gameOf(m) != 'ticTacToe' &&
+        m.winnerUid != (m.revision % 2 == 1 ? m.xUid : m.oUid));
     }
     function sessionIs(uid, state) { return getAfter(sessionPath(uid)).data.state == state; }
     function assigned(uid, id) {
@@ -33,10 +54,115 @@ service cloud.firestore {
       return before.status == 'active' && after.status == 'won'
         && after.winnerUid == uid && after.updatedAt == request.time;
     }
+    function rewardAllowed(uid, id) {
+      let m = getAfter(matchPath(id)).data;
+      return currentWin(uid, id) || (m.status == 'won' && m.winnerUid == uid && needsSeparateClaim(m));
+    }
+    function rewardEvent(id, d) {
+      let g = gameOf(getAfter(matchPath(id)).data);
+      let event = {'type':'online_win','amount':10,'matchId':id,'createdAt':request.time};
+      return g == 'ticTacToe' ? (d == event || d == {'type':'online_win','amount':10,'matchId':id,'createdAt':request.time,'gameId':'tic_tac_toe'})
+        : d == {'type':'online_win','amount':10,'matchId':id,'createdAt':request.time,'gameId':g};
+    }
     function credited(uid, id) {
       let a = getAfter(userPath(uid)).data;
       return a.coins == get(userPath(uid)).data.coins + 10 && a.lastRewardMatchId == id
         && !exists(ledgerPath(uid, id)) && existsAfter(ledgerPath(uid, id));
+    }
+
+    // All calendar boundaries use the same fixed IST offset.
+    function ist(t) { return t + duration.time(5,30,0,0); }
+    function localDay(t) { return int(ist(t).date().toMillis() / 86400000); }
+    function quarter(t) { return int((ist(t).month() - 1) / 3) + 1; }
+    function seasonId(t) { return string(ist(t).year()) + '-Q' + string(quarter(t)); }
+    function quarterStart(t) {
+      let start = timestamp.date(ist(t).year(), (quarter(t)-1)*3+1, 1);
+      return int(start.toMillis() / 86400000);
+    }
+    function windowStart(t, scope) {
+      let day = localDay(t);
+      return scope == 'd' ? day : scope == 'w' ? mathMax(quarterStart(t), day - (day+3)%7)
+        : day - ist(t).day() + 1;
+    }
+    function windowId(t, scope) { return scope + '-' + string(windowStart(t, scope)); }
+    function checkinId(day) { return 'checkin-' + string(day); }
+    function validCheckin(uid, before, after) {
+      let day = localDay(request.time);
+      let old = before.get('lastCheckinDay', -1);
+      let streak = old == day-1 ? before.currentStreak+1 : 1;
+      let cycle = (streak-1)%7+1;
+      let reward = cycle == 7 ? 10 : cycle;
+      let ledger = ledgerPath(uid, checkinId(day));
+      return old < day && after.diff(before).affectedKeys().hasOnly(
+          ['lastCheckinDay','currentStreak','longestStreak','lastCheckinAt','coins'])
+        && after.lastCheckinDay == day && after.currentStreak == streak
+        && after.longestStreak == mathMax(streak, before.get('longestStreak',0))
+        && after.lastCheckinAt == request.time && after.coins == before.coins + reward
+        && !exists(ledger) && getAfter(ledger).data == {'type':'daily_checkin','amount':reward,
+          'day':day,'cycle':cycle,'createdAt':request.time};
+    }
+    function checkinLedger(uid,id,d) {
+      let day = localDay(request.time);
+      return id == checkinId(day) && d.type == 'daily_checkin'
+        && get(userPath(uid)).data.get('lastCheckinDay', -1) < day
+        && getAfter(userPath(uid)).data.lastCheckinDay == day
+        && getAfter(userPath(uid)).data.lastCheckinAt == request.time;
+    }
+    function progressPath(uid,period) {
+      return /databases/$(database)/documents/users/$(uid)/missionProgress/$(period);
+    }
+    function receiptPath(uid,period,event) {
+      return /databases/$(database)/documents/users/$(uid)/missionProgress/$(period)/applied/$(event);
+    }
+    function seasonPath(uid,season) {
+      return /databases/$(database)/documents/users/$(uid)/seasons/$(season);
+    }
+    function claimPath(uid,claim) {
+      return /databases/$(database)/documents/users/$(uid)/missionClaims/$(claim);
+    }
+    function winCount(w) { return w[0]+w[1]+w[2]+w[3]+w[4]+w[5]; }
+    function gameIndex(game) { return game == 'tic_tac_toe' ? 0 : game == 'connect_four' ? 1 : game == 'hero_duel' ? 2
+        : game == 'number_duel' ? 3 : game == 'dots_and_boxes' ? 4 : game == 'mini_battleship' ? 5 : -1; }
+    function progressEvent(uid,period,d) {
+      let p = progressPath(uid,period);
+      let previous = exists(p) ? get(p).data : {'wins':[0,0,0,0,0,0],'days':0};
+      let e = get(ledgerPath(uid,d.event)).data;
+      let receipt = receiptPath(uid,period,d.event);
+      let g = e.type == 'online_win' ? gameIndex(e.get('gameId','tic_tac_toe')) : -1;
+      let w = previous.wins;
+      return d.scope in ['d','w','m'] && period == windowId(request.time,d.scope)
+        && e.createdAt <= request.time && windowId(e.createdAt,d.scope) == period
+        && !exists(receipt) && existsAfter(receipt)
+        && d == {'scope':d.scope,'event':d.event,'days':previous.days+(e.type == 'daily_checkin' ? 1 : 0),
+          'wins':[w[0]+(g==0?1:0),w[1]+(g==1?1:0),w[2]+(g==2?1:0),w[3]+(g==3?1:0),w[4]+(g==4?1:0),w[5]+(g==5?1:0)]};
+    }
+    function missionComplete(scope, n, p) {
+      let distinct = p.wins.removeAll([0]).size();
+      return scope == 'd' ? (n == 0 ? p.days >= 1 : n == 1 ? winCount(p.wins) >= 3 : p.wins[1] >= 1)
+        : scope == 'w' ? (n == 0 ? winCount(p.wins) >= 10 : n == 1 ? p.days >= 5 : distinct >= 3)
+        : (n == 0 ? winCount(p.wins) >= 30 : n == 1 ? p.days >= 20 : distinct >= 5);
+    }
+    function missionXp(scope,n) {
+      return scope == 'd' ? [20,60,30][n] : scope == 'w' ? [180,120,150][n] : [500,400,300][n];
+    }
+    function validClaim(uid,id,d) {
+      let season = seasonId(request.time);
+      let path = seasonPath(uid,season);
+      let before = exists(path) ? get(path).data.xp : 0;
+      let after = getAfter(path).data;
+      let period = windowId(request.time,d.scope);
+      let progress = get(progressPath(uid,period)).data;
+      return d.scope in ['d','w','m'] && d.n is int && d.n >= 0 && d.n <= 2
+        && id == period + '-' + string(d.n) && missionComplete(d.scope,d.n,progress)
+        && d == {'scope':d.scope,'n':d.n,'season':season,'xp':missionXp(d.scope,d.n),'createdAt':request.time}
+        && after.lastClaim == id && after.xp == before+d.xp;
+    }
+    function validSeason(uid,season,d) {
+      let claim = claimPath(uid,d.lastClaim);
+      let record = getAfter(claim).data;
+      let before = exists(seasonPath(uid,season)) ? get(seasonPath(uid,season)).data.xp : 0;
+      return season == seasonId(request.time) && !exists(claim) && record.season == season
+        && record.createdAt == request.time && d == {'xp':before+record.xp,'lastClaim':d.lastClaim};
     }
 
     match /users/{uid} {
@@ -51,75 +177,105 @@ service cloud.firestore {
           && identity(request.resource.data))
         || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['coins', 'lastRewardMatchId'])
           && request.resource.data.coins is int && request.resource.data.coins == resource.data.coins + 10
-          && currentWin(uid, request.resource.data.lastRewardMatchId)
+          && rewardAllowed(uid, request.resource.data.lastRewardMatchId)
           && !exists(ledgerPath(uid, request.resource.data.lastRewardMatchId))
-          && existsAfter(ledgerPath(uid, request.resource.data.lastRewardMatchId))));
+          && existsAfter(ledgerPath(uid, request.resource.data.lastRewardMatchId)))
+        || validCheckin(uid, resource.data, request.resource.data));
       match /coinTransactions/{id} {
         allow get, list: if owner(uid);
-        allow create: if owner(uid)
-          && request.resource.data == {'type':'online_win', 'amount':10, 'matchId':id, 'createdAt':request.time}
-          && currentWin(uid, id)
-          && getAfter(userPath(uid)).data.coins == get(userPath(uid)).data.coins + 10
-          && getAfter(userPath(uid)).data.lastRewardMatchId == id;
+        allow create: if owner(uid) && (checkinLedger(uid,id,request.resource.data)
+          || (rewardEvent(id, request.resource.data) && rewardAllowed(uid, id)
+            && getAfter(userPath(uid)).data.coins == get(userPath(uid)).data.coins + 10
+            && getAfter(userPath(uid)).data.lastRewardMatchId == id));
+      }
+      match /clock/{id} {
+        allow get: if owner(uid) && id == 'now';
+        allow create, update: if owner(uid) && id == 'now' && request.resource.data == {'time':request.time};
+      }
+      match /missionProgress/{period} {
+        allow get: if owner(uid);
+        allow create, update: if owner(uid) && progressEvent(uid,period,request.resource.data);
+        match /applied/{event} {
+          allow get: if owner(uid);
+          allow create: if owner(uid) && request.resource.data == {'at':request.time}
+            && getAfter(progressPath(uid,period)).data.event == event
+            && (!exists(progressPath(uid,period)) || get(progressPath(uid,period)).data.event != event);
+        }
+      }
+      match /missionClaims/{id} {
+        allow get, list: if owner(uid);
+        allow create: if owner(uid) && validClaim(uid,id,request.resource.data);
+      }
+      match /seasons/{id} {
+        allow get, list: if owner(uid);
+        allow create, update: if owner(uid) && validSeason(uid,id,request.resource.data);
       }
     }
 
-    match /matchmaking/ticTacToe {
-      allow get: if google() && exists(userPath(request.auth.uid));
+    match /matchmaking/{g} {
+      allow get: if google() && knownGame(g) && exists(userPath(request.auth.uid));
       allow create, update: if google()
         && exists(userPath(request.auth.uid))
-        && freeToSearch(request.auth.uid)
-        && (!exists(queuePath()) || !live(resource.data.queuedAt, 90))
+        && knownGame(g) && available(request.auth.uid, g)
+        && (!exists(queuePath(g)) || !live(resource.data.queuedAt, 90))
         && request.resource.data == {
           'uid':request.auth.uid, 'name':get(userPath(request.auth.uid)).data.displayName, 'queuedAt':request.time
         }
-        && sessionIs(request.auth.uid, 'waiting');
+        && sessionIs(request.auth.uid, 'waiting') && gameOf(getAfter(sessionPath(request.auth.uid)).data) == g;
       allow delete: if google() && (
         (resource.data.uid == request.auth.uid && sessionIs(request.auth.uid, 'idle'))
-        || pairedQueue(resource.data.uid));
+        || pairedQueue(resource.data.uid, g));
     }
-    function pairedQueue(waiter) {
+    function pairedQueue(waiter, g) {
       let s = getAfter(sessionPath(request.auth.uid)).data;
       let id = s.matchId;
       let m = getAfter(matchPath(id)).data;
       return waiter != request.auth.uid && s.state == 'matched' && !exists(matchPath(id))
-        && m.playerIds.hasAll([waiter, request.auth.uid]) && m.updatedAt == request.time;
+        && gameOf(m) == g && m.playerIds.hasAll([waiter, request.auth.uid]) && m.updatedAt == request.time;
     }
 
     match /sessions/{uid} {
       allow get: if owner(uid);
       allow create, update: if
-        (owner(uid) && freeToSearch(uid) && request.resource.data == {'state':'waiting'}
-           && getAfter(queuePath()).data.uid == uid && getAfter(queuePath()).data.queuedAt == request.time)
+        (owner(uid) && validWaiting(uid, request.resource.data))
         || (owner(uid) && resource.data.state == 'waiting' && request.resource.data == {'state':'idle'}
-           && (!existsAfter(queuePath()) || getAfter(queuePath()).data.uid != uid))
-        || (google() && pairedSession(uid, request.resource.data));
+           && (!existsAfter(queuePath(gameOf(resource.data))) ||
+               getAfter(queuePath(gameOf(resource.data))).data.uid != uid))
+        || (google() && request.resource.data.state == 'matched' && pairedSession(uid, request.resource.data));
+    }
+    function validWaiting(uid, s) {
+      let g = gameOf(s);
+      let q = getAfter(queuePath(g)).data;
+      return knownGame(g) && available(uid, g)
+        && (g == 'ticTacToe' ? s == {'state':'waiting'} : s == {'state':'waiting','gameId':g})
+        && q.uid == uid && q.queuedAt == request.time;
     }
     function pairedSession(uid, s) {
-      let waiting = get(queuePath()).data;
       let m = getAfter(matchPath(s.matchId)).data;
+      let waiter = get(queuePath(gameOf(m))).data.uid;
       return s == {'state':'matched', 'matchId':s.matchId} && !exists(matchPath(s.matchId))
-        && m.playerIds.hasAll([request.auth.uid, waiting.uid]) && uid in m.playerIds;
+        && m.playerIds.hasAll([request.auth.uid, waiter]) && uid in m.playerIds;
     }
 
     function blankBoard() {
       return {'0':'','1':'','2':'','3':'','4':'','5':'','6':'','7':'','8':''};
     }
     function newMatch(id, m) {
-      let waiter = get(queuePath()).data;
+      let g = gameOf(m);
+      let waiter = get(queuePath(g)).data;
       let uid = request.auth.uid;
-      return id.matches('^[A-Za-z0-9]{20}$') && waiter.uid != uid && live(waiter.queuedAt, 90)
-        && exists(userPath(uid)) && freeToSearch(uid)
-        && get(sessionPath(waiter.uid)).data.state == 'waiting'
-        && !existsAfter(queuePath()) && assigned(uid, id) && assigned(waiter.uid, id)
+      return knownGame(g) && id.matches('^[A-Za-z0-9]{20}$') && waiter.uid != uid && live(waiter.queuedAt, 90)
+        && exists(userPath(uid)) && available(uid, g)
+        && waitingIn(waiter.uid, g)
+        && !existsAfter(queuePath(g)) && assigned(uid, id) && assigned(waiter.uid, id)
         && m.playerIds.toSet() == [uid, waiter.uid].toSet() && m.playerIds.size() == 2
         && m.xUid in m.playerIds && m.oUid in m.playerIds && m.xUid != m.oUid
         && m.names.keys().hasOnly([uid, waiter.uid])
         && m.names[uid] == get(userPath(uid)).data.displayName && m.names[waiter.uid] == waiter.name
-        && m == {'playerIds':m.playerIds, 'xUid':m.xUid, 'oUid':m.oUid,
+        && (g == 'ticTacToe' ? m == {'playerIds':m.playerIds, 'xUid':m.xUid, 'oUid':m.oUid,
           'names':m.names,
           'board':blankBoard(), 'turnUid':m.xUid, 'status':'active', 'winnerUid':null,
-          'revision':0, 'lastCell':'', 'updatedAt':request.time};
+          'revision':0, 'lastCell':'', 'updatedAt':request.time} : g == 'mini_battleship' ? initialFleet(m) : initialArena(m, g));
     }
     function line(b, a, c, d, mark) { return b[a] == mark && b[c] == mark && b[d] == mark; }
     function won(b, mark) {
@@ -145,17 +301,338 @@ service cloud.firestore {
         && outcome(id, a, b, mark);
     }
     function validExit(a, b) {
-      return b.diff(a).affectedKeys().hasOnly(['status','turnUid','revision','updatedAt'])
-        && b.turnUid == null
-        && (b.status == 'abandoned' || (b.status == 'expired' && !live(a.updatedAt, 10)));
+      let fleet = gameOf(a) == 'mini_battleship';
+      return b.diff(a).affectedKeys().hasOnly(fleet ? ['status','turnUid','revision','updatedAt','phase']
+        : ['status','turnUid','revision','updatedAt'])
+        && (!fleet || b.phase == 'terminal') && b.turnUid == null
+        && (b.status == 'abandoned' || (b.status == 'expired' &&
+          !(gameOf(a) == 'mini_battleship' && a.phase == 'setup' ? live(a.setupAt,60) : live(a.updatedAt,10))));
+    }
+
+    function initialArena(m, g) {
+      return m == {'gameId':g, 'rulesVersion':1, 'playerIds':m.playerIds, 'xUid':m.xUid,
+        'oUid':m.oUid, 'names':m.names, 'turnUid':m.xUid, 'status':'active', 'winnerUid':null,
+        'revision':0, 'lastAction':-1, 'updatedAt':request.time, 'recent':[],
+        'cells':g == 'connect_four' ? {'0':0,'1':0,'2':0,'3':0,'4':0,'5':0,'6':0,'7':0,'8':0,'9':0,'10':0,'11':0,'12':0,'13':0,'14':0,'15':0,'16':0,'17':0,'18':0,'19':0,'20':0,'21':0,'22':0,'23':0,'24':0,'25':0,'26':0,'27':0,'28':0,'29':0} : g == 'dots_and_boxes' ? {'0':0,'1':0,'2':0,'3':0,'4':0,'5':0,'6':0,'7':0,'8':0,'9':0,'10':0,'11':0} : {},
+        'stats':g == 'hero_duel' ? [80,2,0,80,2,0] : g == 'number_duel' ? [0]
+          : g == 'dots_and_boxes' ? [0,0,0,0] : []};
+    }
+    function arenaOutcome(id, a, b, side, winner, finalMove) {
+      let uid = winner == 1 ? a.xUid : a.oUid;
+      return winner != 0
+        ? b.status == 'won' && b.winnerUid == uid && b.turnUid == null
+            && (winner != side || credited(uid, id))
+        : b.winnerUid == null && (finalMove ? b.status == 'draw' && b.turnUid == null
+            : b.status == 'active' && b.turnUid == (side == 1 ? a.oUid : a.xUid));
+    }
+    function validArena(id, a, b) {
+      let g = a.gameId;
+      let side = request.auth.uid == a.xUid ? 1 : 2;
+      return live(a.updatedAt, 10) && a.turnUid == request.auth.uid
+        && b.diff(a).affectedKeys().hasOnly(['cells','stats','turnUid','status','winnerUid',
+          'revision','lastAction','updatedAt','recent'])
+        && b.lastAction is int
+        && b.recent == (a.recent.size() == 4 ? [a.recent[1],a.recent[2],a.recent[3],b.lastAction]
+          : a.recent.concat([b.lastAction]))
+        && (g == 'connect_four' ? connectMove(id, a, b, side)
+          : g == 'hero_duel' ? heroMove(id, a, b, side)
+          : g == 'number_duel' ? numberMove(id, a, b, side)
+          : g == 'dots_and_boxes' && dotsMove(id, a, b, side));
+    }
+    function numberMove(id, a, b, side) {
+      let total = a.stats[0] + b.lastAction;
+      return b.lastAction >= 1 && b.lastAction <= 4 && total <= 21
+        && b.cells == a.cells && b.stats == [total]
+        && arenaOutcome(id, a, b, side, total == 21 ? side : 0, false);
+    }
+    function connectMove(id, a, b, side) {
+      let c = b.lastAction;
+      let placed = a.cells[string(c + 24)] == 0 ? c + 24 : a.cells[string(c + 18)] == 0 ? c + 18
+        : a.cells[string(c + 12)] == 0 ? c + 12 : a.cells[string(c + 6)] == 0 ? c + 6 : c;
+      let k = string(placed);
+      return c >= 0 && c < 6 && a.cells[k] == 0 && b.cells[k] == side && b.stats == a.stats
+        && b.cells.diff(a.cells).affectedKeys().hasOnly([k])
+        && arenaOutcome(id, a, b, side, four(b.cells, side, placed) ? side : 0, b.revision == 30);
+    }
+    function fourLine(c, a, b, d, e, side) {
+      return c[a] == side && c[b] == side && c[d] == side && c[e] == side;
+    }
+    // A new winning line must pass through the only cell changed by this move.
+    function four(c, side, k) {
+      return (k == 0 && (fourLine(c,'0','1','2','3',side)
+          || fourLine(c,'0','6','12','18',side)
+          || fourLine(c,'0','7','14','21',side)))
+        || (k == 1 && (fourLine(c,'0','1','2','3',side)
+          || fourLine(c,'1','2','3','4',side)
+          || fourLine(c,'1','7','13','19',side)
+          || fourLine(c,'1','8','15','22',side)))
+        || (k == 2 && (fourLine(c,'0','1','2','3',side)
+          || fourLine(c,'1','2','3','4',side)
+          || fourLine(c,'2','3','4','5',side)
+          || fourLine(c,'2','8','14','20',side)
+          || fourLine(c,'2','9','16','23',side)))
+        || (k == 3 && (fourLine(c,'0','1','2','3',side)
+          || fourLine(c,'1','2','3','4',side)
+          || fourLine(c,'2','3','4','5',side)
+          || fourLine(c,'3','9','15','21',side)
+          || fourLine(c,'3','8','13','18',side)))
+        || (k == 4 && (fourLine(c,'1','2','3','4',side)
+          || fourLine(c,'2','3','4','5',side)
+          || fourLine(c,'4','10','16','22',side)
+          || fourLine(c,'4','9','14','19',side)))
+        || (k == 5 && (fourLine(c,'2','3','4','5',side)
+          || fourLine(c,'5','11','17','23',side)
+          || fourLine(c,'5','10','15','20',side)))
+        || (k == 6 && (fourLine(c,'6','7','8','9',side)
+          || fourLine(c,'0','6','12','18',side)
+          || fourLine(c,'6','12','18','24',side)
+          || fourLine(c,'6','13','20','27',side)))
+        || (k == 7 && (fourLine(c,'6','7','8','9',side)
+          || fourLine(c,'7','8','9','10',side)
+          || fourLine(c,'1','7','13','19',side)
+          || fourLine(c,'7','13','19','25',side)
+          || fourLine(c,'0','7','14','21',side)
+          || fourLine(c,'7','14','21','28',side)))
+        || (k == 8 && (fourLine(c,'6','7','8','9',side)
+          || fourLine(c,'7','8','9','10',side)
+          || fourLine(c,'8','9','10','11',side)
+          || fourLine(c,'2','8','14','20',side)
+          || fourLine(c,'8','14','20','26',side)
+          || fourLine(c,'1','8','15','22',side)
+          || fourLine(c,'8','15','22','29',side)
+          || fourLine(c,'3','8','13','18',side)))
+        || (k == 9 && (fourLine(c,'6','7','8','9',side)
+          || fourLine(c,'7','8','9','10',side)
+          || fourLine(c,'8','9','10','11',side)
+          || fourLine(c,'3','9','15','21',side)
+          || fourLine(c,'9','15','21','27',side)
+          || fourLine(c,'2','9','16','23',side)
+          || fourLine(c,'4','9','14','19',side)
+          || fourLine(c,'9','14','19','24',side)))
+        || (k == 10 && (fourLine(c,'7','8','9','10',side)
+          || fourLine(c,'8','9','10','11',side)
+          || fourLine(c,'4','10','16','22',side)
+          || fourLine(c,'10','16','22','28',side)
+          || fourLine(c,'5','10','15','20',side)
+          || fourLine(c,'10','15','20','25',side)))
+        || (k == 11 && (fourLine(c,'8','9','10','11',side)
+          || fourLine(c,'5','11','17','23',side)
+          || fourLine(c,'11','17','23','29',side)
+          || fourLine(c,'11','16','21','26',side)))
+        || (k == 12 && (fourLine(c,'12','13','14','15',side)
+          || fourLine(c,'0','6','12','18',side)
+          || fourLine(c,'6','12','18','24',side)))
+        || (k == 13 && (fourLine(c,'12','13','14','15',side)
+          || fourLine(c,'13','14','15','16',side)
+          || fourLine(c,'1','7','13','19',side)
+          || fourLine(c,'7','13','19','25',side)
+          || fourLine(c,'6','13','20','27',side)
+          || fourLine(c,'3','8','13','18',side)))
+        || (k == 14 && (fourLine(c,'12','13','14','15',side)
+          || fourLine(c,'13','14','15','16',side)
+          || fourLine(c,'14','15','16','17',side)
+          || fourLine(c,'2','8','14','20',side)
+          || fourLine(c,'8','14','20','26',side)
+          || fourLine(c,'0','7','14','21',side)
+          || fourLine(c,'7','14','21','28',side)
+          || fourLine(c,'4','9','14','19',side)
+          || fourLine(c,'9','14','19','24',side)))
+        || (k == 15 && (fourLine(c,'12','13','14','15',side)
+          || fourLine(c,'13','14','15','16',side)
+          || fourLine(c,'14','15','16','17',side)
+          || fourLine(c,'3','9','15','21',side)
+          || fourLine(c,'9','15','21','27',side)
+          || fourLine(c,'1','8','15','22',side)
+          || fourLine(c,'8','15','22','29',side)
+          || fourLine(c,'5','10','15','20',side)
+          || fourLine(c,'10','15','20','25',side)))
+        || (k == 16 && (fourLine(c,'13','14','15','16',side)
+          || fourLine(c,'14','15','16','17',side)
+          || fourLine(c,'4','10','16','22',side)
+          || fourLine(c,'10','16','22','28',side)
+          || fourLine(c,'2','9','16','23',side)
+          || fourLine(c,'11','16','21','26',side)))
+        || (k == 17 && (fourLine(c,'14','15','16','17',side)
+          || fourLine(c,'5','11','17','23',side)
+          || fourLine(c,'11','17','23','29',side)))
+        || (k == 18 && (fourLine(c,'18','19','20','21',side)
+          || fourLine(c,'0','6','12','18',side)
+          || fourLine(c,'6','12','18','24',side)
+          || fourLine(c,'3','8','13','18',side)))
+        || (k == 19 && (fourLine(c,'18','19','20','21',side)
+          || fourLine(c,'19','20','21','22',side)
+          || fourLine(c,'1','7','13','19',side)
+          || fourLine(c,'7','13','19','25',side)
+          || fourLine(c,'4','9','14','19',side)
+          || fourLine(c,'9','14','19','24',side)))
+        || (k == 20 && (fourLine(c,'18','19','20','21',side)
+          || fourLine(c,'19','20','21','22',side)
+          || fourLine(c,'20','21','22','23',side)
+          || fourLine(c,'2','8','14','20',side)
+          || fourLine(c,'8','14','20','26',side)
+          || fourLine(c,'6','13','20','27',side)
+          || fourLine(c,'5','10','15','20',side)
+          || fourLine(c,'10','15','20','25',side)))
+        || (k == 21 && (fourLine(c,'18','19','20','21',side)
+          || fourLine(c,'19','20','21','22',side)
+          || fourLine(c,'20','21','22','23',side)
+          || fourLine(c,'3','9','15','21',side)
+          || fourLine(c,'9','15','21','27',side)
+          || fourLine(c,'0','7','14','21',side)
+          || fourLine(c,'7','14','21','28',side)
+          || fourLine(c,'11','16','21','26',side)))
+        || (k == 22 && (fourLine(c,'19','20','21','22',side)
+          || fourLine(c,'20','21','22','23',side)
+          || fourLine(c,'4','10','16','22',side)
+          || fourLine(c,'10','16','22','28',side)
+          || fourLine(c,'1','8','15','22',side)
+          || fourLine(c,'8','15','22','29',side)))
+        || (k == 23 && (fourLine(c,'20','21','22','23',side)
+          || fourLine(c,'5','11','17','23',side)
+          || fourLine(c,'11','17','23','29',side)
+          || fourLine(c,'2','9','16','23',side)))
+        || (k == 24 && (fourLine(c,'24','25','26','27',side)
+          || fourLine(c,'6','12','18','24',side)
+          || fourLine(c,'9','14','19','24',side)))
+        || (k == 25 && (fourLine(c,'24','25','26','27',side)
+          || fourLine(c,'25','26','27','28',side)
+          || fourLine(c,'7','13','19','25',side)
+          || fourLine(c,'10','15','20','25',side)))
+        || (k == 26 && (fourLine(c,'24','25','26','27',side)
+          || fourLine(c,'25','26','27','28',side)
+          || fourLine(c,'26','27','28','29',side)
+          || fourLine(c,'8','14','20','26',side)
+          || fourLine(c,'11','16','21','26',side)))
+        || (k == 27 && (fourLine(c,'24','25','26','27',side)
+          || fourLine(c,'25','26','27','28',side)
+          || fourLine(c,'26','27','28','29',side)
+          || fourLine(c,'9','15','21','27',side)
+          || fourLine(c,'6','13','20','27',side)))
+        || (k == 28 && (fourLine(c,'25','26','27','28',side)
+          || fourLine(c,'26','27','28','29',side)
+          || fourLine(c,'10','16','22','28',side)
+          || fourLine(c,'7','14','21','28',side)))
+        || (k == 29 && (fourLine(c,'26','27','28','29',side)
+          || fourLine(c,'11','17','23','29',side)
+          || fourLine(c,'8','15','22','29',side)));
+    }
+    function heroMove(id, a, b, side) {
+      let i = side == 1 ? 0 : 3;
+      let j = 3 - i;
+      let action = b.lastAction;
+      let me = [a.stats[i], a.stats[i+1], a.stats[i+2]];
+      let foe = [a.stats[j], a.stats[j+1], a.stats[j+2]];
+      let damage = action == 0 ? (foe[2] == 1 ? 7 : 15) : (foe[2] == 1 ? 12 : 24);
+      let nextMe = action == 0 ? [me[0], mathMin(me[1]+1,3), me[2]]
+        : action == 1 ? [me[0],me[1],1]
+        : action == 2 ? [mathMin(me[0]+10,80),me[1]-1,me[2]] : [me[0],me[1]-2,me[2]];
+      let nextFoe = action == 0 || action == 3 ? [mathMax(foe[0]-damage,0),foe[1],0] : foe;
+      let hp = side == 1 ? [nextMe[0],nextFoe[0]] : [nextFoe[0],nextMe[0]];
+      return action >= 0 && action <= 3 && (action != 1 || me[2] == 0)
+        && (action != 2 || (me[0] < 80 && me[1] >= 1)) && (action != 3 || me[1] >= 2)
+        && b.cells == a.cells && b.stats == (side == 1 ? nextMe.concat(nextFoe) : nextFoe.concat(nextMe))
+        && arenaOutcome(id, a, b, side, nextFoe[0] == 0 ? side
+          : b.revision == 16 ? scoreWinner(hp[0], hp[1]) : 0, b.revision == 16);
+    }
+    function mathMin(a, b) { return a < b ? a : b; }
+    function mathMax(a, b) { return a > b ? a : b; }
+    function scoreWinner(a, b) { return a == b ? 0 : a > b ? 1 : 2; }
+    function boxOwner(c, a, b, d, e, old, side) {
+      return old == 0 && c[a] != 0 && c[b] != 0 && c[d] != 0 && c[e] != 0 ? side : old;
+    }
+    function dotsMove(id, a, b, side) {
+      let k = string(b.lastAction);
+      let c = b.cells;
+      let score = [boxOwner(c,'0','2','6','7',a.stats[0],side),
+        boxOwner(c,'1','3','7','8',a.stats[1],side),
+        boxOwner(c,'2','4','9','10',a.stats[2],side),
+        boxOwner(c,'3','5','10','11',a.stats[3],side)];
+      let one = score.removeAll([0,2]).size();
+      let two = score.removeAll([0,1]).size();
+      return b.lastAction >= 0 && b.lastAction < 12 && a.cells[k] == 0 && c[k] == side
+        && c.diff(a.cells).affectedKeys().hasOnly([k]) && b.stats == score
+        && arenaOutcome(id, a, b, side, b.revision == 12 ? scoreWinner(one, two) : 0, b.revision == 12);
+    }
+    function placementPath(id,uid) {
+      return /databases/$(database)/documents/matches/$(id)/placements/$(uid);
+    }
+    function validFleet(p) {
+      return p is list && p.size() == 4 && p.toSet().size() == 4
+        && adjacentCells(p[0],p[1]) && adjacentCells(p[2],p[3]);
+    }
+    function adjacentCells(a,b) {
+      return a is int && b is int && a >= 0 && a < 16 && b >= 0 && b < 16
+        && (a+4 == b || b+4 == a || (a+1 == b && a%4 != 3) || (b+1 == a && b%4 != 3));
+    }
+    function initialFleet(m) {
+      return m == {'gameId':'mini_battleship','rulesVersion':1,'playerIds':m.playerIds,
+        'xUid':m.xUid,'oUid':m.oUid,'names':m.names,'turnUid':null,'status':'active','winnerUid':null,
+        'revision':0,'updatedAt':request.time,'setupAt':request.time,'phase':'setup',
+        'ready':[false,false],'shotsX':{},'shotsO':{},'hits':[0,0],'pending':-1};
+    }
+    function fleetSetup(id,a,b,uid) {
+      let x = uid == a.xUid;
+      let ready = x ? [true,a.ready[1]] : [a.ready[0],true];
+      let done = ready == [true,true];
+      return live(a.setupAt,60) && !(x ? a.ready[0] : a.ready[1])
+        && !exists(placementPath(id,uid)) && existsAfter(placementPath(id,uid))
+        && b.diff(a).affectedKeys().hasOnly(['ready','phase','turnUid','revision','updatedAt'])
+        && b.ready == ready && b.phase == (done ? 'shot' : 'setup')
+        && b.turnUid == (done ? a.xUid : null);
+    }
+    function fleetFire(a,b,uid) {
+      let shots = uid == a.xUid ? a.shotsX : a.shotsO;
+      return live(a.updatedAt,10) && a.turnUid == uid
+        && b.diff(a).affectedKeys().hasOnly(['phase','pending','revision','updatedAt'])
+        && b.phase == 'resolve' && b.pending is int && b.pending >= 0 && b.pending < 16
+        && !(string(b.pending) in shots);
+    }
+    function fleetResolve(id,a,b,uid) {
+      let x = a.turnUid == a.xUid;
+      let defender = x ? a.oUid : a.xUid;
+      return uid == defender && live(a.updatedAt,10) && resolveFleetCell(id,a,b,uid,x);
+    }
+    function resolveFleetCell(id,a,b,uid,x) {
+      let k = string(a.pending);
+      let hit = a.pending in get(placementPath(id,uid)).data.cells;
+      let h = (x ? a.hits[0] : a.hits[1]) + (hit ? 1 : 0);
+      let old = x ? a.shotsX : a.shotsO;
+      let shots = x ? b.shotsX : b.shotsO;
+      return b.diff(a).affectedKeys().hasOnly(['phase','pending','turnUid','status','winnerUid',
+            'revision','updatedAt','hits',x ? 'shotsX' : 'shotsO'])
+        && !(k in old) && shots.diff(old).affectedKeys().hasOnly([k])
+        && shots[k] == (hit ? 2 : 1) && b.pending == -1
+        && b.hits == (x ? [h,a.hits[1]] : [a.hits[0],h])
+        && (h == 4 ? b.status == 'won' && b.phase == 'terminal' && b.winnerUid == a.turnUid && b.turnUid == null
+          : b.phase == 'shot' && b.status == 'active' && b.winnerUid == null && b.turnUid == uid);
+    }
+    function validFleetUpdate(id,a,b) {
+      let uid = request.auth.uid;
+      return a.phase == 'setup' ? fleetSetup(id,a,b,uid)
+        : a.phase == 'shot' ? fleetFire(a,b,uid) : a.phase == 'resolve' && fleetResolve(id,a,b,uid);
+    }
+    function newPlacement(id,uid,d) {
+      let a = get(matchPath(id)).data;
+      let b = getAfter(matchPath(id)).data;
+      let side = uid == a.xUid ? 0 : 1;
+      return uid in a.playerIds && gameOf(a) == 'mini_battleship' && a.status == 'active'
+        && a.phase == 'setup' && !a.ready[side] && b.ready[side] && b.updatedAt == request.time
+        && d == {'cells':d.cells} && validFleet(d.cells);
     }
     match /matches/{id} {
-      allow get: if google() && request.auth.uid in resource.data.playerIds;
+      allow get: if google() && (request.auth.uid in resource.data.playerIds
+        || (!exists(matchPath(id)) && get(sessionPath(request.auth.uid)).data.matchId == id));
       allow create: if google() && newMatch(id, request.resource.data);
       allow update: if google() && request.auth.uid in resource.data.playerIds
         && resource.data.status == 'active' && request.resource.data.updatedAt == request.time
         && request.resource.data.revision == resource.data.revision + 1
-        && (validExit(resource.data, request.resource.data) || validMove(id, resource.data, request.resource.data));
+        && (validExit(resource.data, request.resource.data) || (gameOf(resource.data) == 'ticTacToe' ? validMove(id, resource.data, request.resource.data)
+           : gameOf(resource.data) == 'mini_battleship' ? validFleetUpdate(id, resource.data, request.resource.data)
+          : validArena(id, resource.data, request.resource.data)));
+      match /placements/{uid} {
+        allow get: if owner(uid) && uid in get(matchPath(id)).data.playerIds;
+        allow create: if owner(uid) && newPlacement(id,uid,request.resource.data);
+      }
     }
   }
 }

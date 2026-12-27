@@ -28,6 +28,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        vm.onForeground()
+    }
+
     private suspend fun googleLogin() {
         val option = GetSignInWithGoogleOption.Builder(getString(R.string.default_web_client_id)).build()
         val request = GetCredentialRequest.Builder().addCredentialOption(option).build()

@@ -25,10 +25,11 @@ object TicTacToe {
         return free.randomOrNull(random)
     }
 }
-data class Profile(val name: String = "Player", val email: String = "", val role: String = "user", val coins: Long = 0)
-data class CoinEntry(val id: String, val amount: Long, val date: Long?)
+data class Profile(val name: String = "Player", val email: String = "", val role: String = "user", val coins: Long = 0, val photoUrl: String = "")
+data class CoinEntry(val id: String, val amount: Long, val date: Long?, val type: String = "online_win", val game: GameKind = GameKind.TicTacToe, val cycle: Int? = null)
 data class Battle(
     val id: String, val board: List<String>, val xUid: String, val oUid: String,
     val names: Map<String,String>, val turnUid: String?, val status: String, val winnerUid: String?,
-    val line: List<Int>, val revision: Int, val deadlineMs: Long?, val cached: Boolean
+    val line: List<Int>, val revision: Int, val deadlineMs: Long?, val cached: Boolean, val game: GameKind = GameKind.TicTacToe,
+    val arena: ArenaState? = null, val fleet: FleetBattle? = null
 )

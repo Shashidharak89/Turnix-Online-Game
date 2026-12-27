@@ -1,27 +1,36 @@
 # Turnix
 
-Turnix is a Kotlin and Jetpack Compose Android Tic Tac Toe app targeting Firebase Spark. It uses Google Authentication, Cloud Firestore and App Check. Computer practice runs locally, and only a valid online line win earns 10 virtual coins.
+Turnix is a Kotlin and Jetpack Compose Android game for Firebase Spark. Google Authentication, Cloud Firestore and App Check support six games in online and local computer modes. Realtime Database is locked. The application ID is `com.shashidharak.turnix`.
 
-## Build
+## Build and verify
 
-Open the existing project in Android Studio and sync with JDK 21 and Android SDK Platform 37. Keep the existing `app/google-services.json`. The application ID is `com.shashidharak.turnix`.
+Use the existing Android Studio project, JDK 21 and Android SDK Platform 37. Keep the existing `app/google-services.json`.
 
 ```sh
 ./gradlew :app:assembleDebug :app:compileReleaseKotlin :app:lintDebug :app:testDebugUnitTest
+npm --prefix test ci
+cd firebase
+firebase emulators:exec --only firestore,database --project demo-turnix 'npm --prefix ../test test'
 ```
 
-The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. See [local verification](test/README.md) for Firestore emulator tests and [Android acceptance](test/ACCEPTANCE.md) for the two-device checklist.
+The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. The emulator tests exercise a local demo project. See [device verification](test/ACCEPTANCE.md) for Google OAuth, App Check and Android UI checks.
 
 ## Firebase Console
 
-Use the existing project `turnix-battle`. These are Console steps for the project owner.
+Use the existing project `turnix-battle`.
 
-1. Under **Authentication → Sign-in method**, verify Google is enabled. Under **Project settings → Your apps**, check debug and release signing fingerprints. Use `./gradlew :app:signingReport` to get the debug certificate fingerprints. If OAuth configuration changes, download the updated Android configuration from the same Firebase project. [Google sign-in setup](https://firebase.google.com/docs/auth/android/google-signin)
-2. Under **Firestore Database → Rules**, review and publish [firestore.rules](firebase/firestore.rules) to the default database. Under **Realtime Database → Rules**, publish [database.rules.json](firebase/database.rules.json) to the existing RTDB instance to keep it locked. Review any existing rules for unrelated apps sharing the project before publishing.
-3. Under **App Check**, register the Android app for Play Integrity using the release or Play app-signing SHA-256. In **Manage debug tokens**, register the development token privately. Verify valid debug and Play Integrity requests before turning on Firestore enforcement. [Play Integrity setup](https://firebase.google.com/docs/app-check/android/play-integrity-provider/) · [Debug provider setup](https://firebase.google.com/docs/app-check/android/debug-provider)
+1. Review and publish [firestore.rules](firebase/firestore.rules) under **Firestore Database → Rules** for the default database. Publish [database.rules.json](firebase/database.rules.json) under **Realtime Database → Rules**. Review existing rules first if the project hosts other apps. Both files can be published while remaining on Spark.
+2. Under **Authentication → Sign-in method**, verify that Google is enabled. Check the debug and release signing fingerprints under **Project settings → Your apps**. Use `./gradlew :app:signingReport` for local fingerprints. If OAuth configuration changes, download updated configuration from the same Firebase project. [Google sign-in setup](https://firebase.google.com/docs/auth/android/google-signin)
+3. Under **App Check**, register the debug token privately, and register Play Integrity with the release or Play app-signing SHA-256. Verify these builds before enabling Firestore enforcement. [Debug provider](https://firebase.google.com/docs/app-check/android/debug-provider) · [Play Integrity](https://firebase.google.com/docs/app-check/android/play-integrity-provider/)
 
-## Data and limits
+## Data compatibility and rewards
 
-The search queue uses one 90-second slot. Private sessions enforce one active match per player. Firestore listeners deliver participant-only match updates, and rules enforce ten-second turns using server timestamps. A winning move, profile increment and match-ID ledger entry must commit in one transaction. The wallet reads up to 50 wins. Profiles and ledgers are private, and registered players can read only the matchmaking slot's public name and UID. RTDB is locked and unused.
+Existing user documents, roles, balances and ledgers retain their paths. Tic Tac Toe continues to use the legacy `matchmaking/ticTacToe` slot so earlier clients can play it. Entries without `gameId` display as legacy Tic Tac Toe wins. New games have their own queue slots and share the single active session per account. Coin history uses a real-time first page and cursor-based older pages.
 
-Mark assignment is randomized by the joining Android client. Firestore rules enforce one X, one O and X first, but cannot prove the randomness of a modified client. The rules prove legal play and a line win. They cannot prove that two legitimate Google accounts played competitively or prevent deliberate losses. Coins have no cash or redemption value. An expired battle is closed by a participant when they return. Expired queue slots are reclaimed on demand, and completed match documents remain in Firestore. There is no automatic deletion service. The on-screen countdown is approximate; only Firestore's clock determines move validity.
+The Rules require a legal online victory for a 10-coin credit. If the winner makes the last move, the match, balance and ledger commit together. In Battleship the defender resolves the final shot. In Hero Duel or Dots & Boxes the player who is ahead can win on the other player’s last turn. In these cases the authenticated winner claims their own reward using the immutable result. The app can recover a pending claim by reopening online play.
+
+Check-ins use an IST calendar day verified against Firestore time, with an atomic ledger and the rolling 1, 2, 3, 4, 5, 6, 10 coin cycle. XP is separate. Missions use immutable wallet events, once-per-period application receipts, and a separate once-per-mission XP receipt. Weekly objectives are clipped at quarter boundaries. Past quarter XP is immutable and determines the archived medal. A new quarter starts with zero XP and Bronze. An account that never claimed XP in a season has no archive entry for that season.
+
+## Spark boundaries
+
+Rules validate actions and coin/XP amounts. They cannot verify random mark assignment or distinguish deliberate losses, cooperating accounts and bots from competitive play. A Battleship defender can stop responding. Their opponent can close the expired match without a reward. The app handles expiration and season rollover when players use it. There is no background cleanup service, and match and receipt documents count toward Spark storage and operation quotas. Coins and XP have no monetary value.

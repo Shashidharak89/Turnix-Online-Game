@@ -10,3 +10,10 @@ Use two Google accounts and two Play-enabled devices or Android emulators. Regis
 - Complete a draw, let a turn expire, and explicitly leave a match. Confirm neither wallet changes. Confirm a new match can start after each result.
 - Cancel a search, cancel during pairing, and let a 90-second search expire. Retry with both accounts. Disconnect while looking for a match or placing a move and confirm the UI recovers or shows an error.
 - Verify App Check requests with a registered debug token and with a Play Integrity release build before enabling Firestore enforcement.
+
+## Expansion on two Android devices
+
+- Open every catalogue tile and both modes. Check game-specific action targets, per-game matchmaking, cancel/back behavior, account menu, and returning to a live match after backgrounding. Try joining another game on a second device with the same account while already matched.
+- Complete a win in each new online game. Verify one +10 ledger entry with the correct game label. In Battleship verify fleets are private, reconnect during setup and pending resolution, and check the winner-owned claim. Close a defender-stalled match and confirm zero rewards.
+- Verify the automatic check-in after persistent sign-in, a same-day restart, offline retry, both streak views, and the next-day reward. Open mission tabs, claim available XP and check coin history stays the same.
+- Verify current quarter rank, calendar, and archived medals from real prior XP. Exercise history pagination with an account that has more than 50 events.
