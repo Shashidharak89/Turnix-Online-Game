@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "789147590352",
+    "firebase_url": "https://turnix-battle-default-rtdb.asia-southeast1.firebasedatabase.app",
+    "project_id": "turnix-battle",
+    "storage_bucket": "turnix-battle.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:789147590352:android:fdde7242aaa41440c1c8d5",
+        "android_client_info": {
+          "package_name": "com.shashidharak.turnix"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "789147590352-k7io0lomr1642gem138kdtbh92jhgfgm.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.shashidharak.turnix",
+            "certificate_hash": "4205362ddb25c9f5f63b4aacfb676c1a22001d92"
+          }
+        },
+        {
+          "client_id": "789147590352-vubnit878n715gpqlp07kqjgrk1jsfkp.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCHz-phzao10zUvzE1tz-oLFjQai5yFWCU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "789147590352-vubnit878n715gpqlp07kqjgrk1jsfkp.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
