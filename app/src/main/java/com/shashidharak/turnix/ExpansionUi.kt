@@ -489,6 +489,12 @@ private fun SeaGrid(ships: Set<Int>, shots: Set<Int>, hits: Set<Int>, selected: 
 
 @Composable
 internal fun CheckinScreen(vm: TurnixViewModel, visitKey: Int, streak: () -> Unit) {
+    if (!vm.checkinReady) {
+        if (vm.checkinError) Action("Retry check-in status", vm::retryDailyStatus)
+        else SkeletonScreen("checkin")
+        Action("View my streak", streak, kind = ButtonKind.Secondary)
+        return
+    }
     val day = vm.today.toEpochDay()
     val credited = vm.checkin.day == day
     val count = vm.checkin.effective(day)
@@ -499,7 +505,7 @@ internal fun CheckinScreen(vm: TurnixViewModel, visitKey: Int, streak: () -> Uni
             MotionIcon(
                 TurnixIcon.Coin,
                 modifier = Modifier.size(58.dp),
-                mode = PlaybackMode.ON_EVENT,
+                mode = if (vm.rewardedCheckinDay == day) PlaybackMode.ON_EVENT else PlaybackMode.STATIC,
                 eventKey = "checkin_coin_$day"
             )
         } else {
@@ -512,10 +518,11 @@ internal fun CheckinScreen(vm: TurnixViewModel, visitKey: Int, streak: () -> Uni
                 contentDescription = if (count > 0) "Active streak flame" else "Inactive streak flame"
             )
         }
-        CenteredTitle(if (credited) "$count-day streak" else "Day $cycle reward")
+        CenteredTitle(if (credited) "${vm.loginStreak}-day login streak" else "Day $cycle reward")
         if (credited) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                StatusBadge(true, 22, mode = PlaybackMode.ON_EVENT, eventKey = "checkin_ok_$day")
+                StatusBadge(true, 22, mode = if (vm.rewardedCheckinDay == day) PlaybackMode.ON_EVENT
+                    else PlaybackMode.STATIC, eventKey = "checkin_ok_$day")
                 Text("+${Checkin.reward(cycle)} coins credited today", color = Muted, fontSize = 13.sp)
             }
         } else {
@@ -540,7 +547,7 @@ internal fun CheckinScreen(vm: TurnixViewModel, visitKey: Int, streak: () -> Uni
         }
     }
     if (vm.checkinBusy) Loading("Verifying today’s check-in…")
-    else if (!credited) Action(if (vm.checkinError) "Retry check-in" else "Check in", { vm.onForeground(true) })
+    else if (!credited) Action(if (vm.checkinError) "Retry check-in" else "Check in", vm::claimDailyCheckIn)
     else {
         val next = Checkin.cycle(count+1)
         Info("Next reward", "Day $next · +${Checkin.reward(next)} coins tomorrow")
@@ -551,8 +558,13 @@ internal fun CheckinScreen(vm: TurnixViewModel, visitKey: Int, streak: () -> Uni
 
 @Composable
 internal fun StreakScreen(vm: TurnixViewModel, back: () -> Unit) {
+    if (!vm.checkinReady) {
+        if (vm.checkinError) Action("Retry streak status", vm::retryDailyStatus)
+        else SkeletonScreen("streak")
+        return
+    }
     val day = vm.today.toEpochDay()
-    val streak = vm.checkin.effective(day)
+    val streak = vm.loginStreak
     CardBox(color = Active) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -564,12 +576,12 @@ internal fun StreakScreen(vm: TurnixViewModel, back: () -> Unit) {
                 contentDescription = if (streak > 0) "Active streak flame" else "Inactive streak flame"
             )
             CenteredTitle("$streak days")
-            CenteredText(if (streak > 0) "Continuous check-in streak" else "Check in today to start a streak")
+            CenteredText(if (streak > 0) "Continuous login streak" else "Sign in to start a streak")
         }
     }
-    Info("Longest streak", "${vm.checkin.longest} days")
-    Info("Cycle day", "${Checkin.cycle(streak)} / 7")
-    Text("Last 7 days", fontWeight = FontWeight.Bold)
+    Info("Longest streak", "${vm.longestLoginStreak} days")
+    Info("Cycle day", "${Checkin.cycle(vm.checkin.effective(day))} / 7")
+    Text("Check-ins in the last 7 days", fontWeight = FontWeight.Bold)
     if (vm.progressionBusy && vm.streakDays.isEmpty()) SkeletonScreen("streak")
     else if (vm.progressionError) Action("Retry", vm::refreshProgression, kind = ButtonKind.Secondary)
     else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {

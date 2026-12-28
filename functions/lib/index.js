@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.mirrorOnlineMatch = exports.leaveOnlineMatch = exports.onOnlineMatchFinalized = exports.submitOnlineMove = exports.placeOnlineFleet = exports.cancelOnlineSearch = exports.createOnlineMatch = exports.getReferralHistory = exports.administerReferral = exports.attachReferral = exports.getReferralCode = void 0;
+exports.mirrorOnlineMatch = exports.leaveOnlineMatch = exports.onOnlineMatchFinalized = exports.submitOnlineMove = exports.placeOnlineFleet = exports.cancelOnlineSearch = exports.createOnlineMatch = exports.getReferralHistory = exports.administerReferral = exports.attachReferral = exports.getReferralCode = exports.claimDailyCheckIn = exports.getDailyCheckIn = void 0;
 const app_1 = require("firebase-admin/app");
 const firestore_1 = require("firebase-admin/firestore");
 const https_1 = require("firebase-functions/v2/https");
@@ -16,6 +16,9 @@ const rtdb = (0, database_1.getDatabase)();
 const requireUser = (uid, app) => { if (!uid)
     throw new https_1.HttpsError('unauthenticated', 'Sign in required'); if (!app)
     throw new https_1.HttpsError('failed-precondition', 'App Check required'); return uid; };
+var checkin_js_1 = require("./checkin.js");
+Object.defineProperty(exports, "getDailyCheckIn", { enumerable: true, get: function () { return checkin_js_1.getDailyCheckIn; } });
+Object.defineProperty(exports, "claimDailyCheckIn", { enumerable: true, get: function () { return checkin_js_1.claimDailyCheckIn; } });
 var referrals_js_1 = require("./referrals.js");
 Object.defineProperty(exports, "getReferralCode", { enumerable: true, get: function () { return referrals_js_1.getReferralCode; } });
 Object.defineProperty(exports, "attachReferral", { enumerable: true, get: function () { return referrals_js_1.attachReferral; } });

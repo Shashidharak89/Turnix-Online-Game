@@ -70,21 +70,11 @@ class ProgressionRepository(private val db: FirebaseFirestore) {
         requireNotNull(clock.get(Source.SERVER).await().getTimestamp("time")).toDate().time
     } ?: error("Could not verify the server date.")
 
-    suspend fun checkIn(uid: String, today: Long) {
-        val user = user(uid)
-        val ledger = user.collection("coinTransactions").document("checkin-$today")
-        db.runTransaction { tx ->
-            val before = Checkin.read(tx.get(user))
-            if (before.day >= today) return@runTransaction
-            val streak = before.next(today)
-            val cycle = Checkin.cycle(streak)
-            val reward = Checkin.reward(cycle)
-            tx.update(user, mapOf("lastCheckinDay" to today, "lastCheckinAt" to stamp,
-                "currentStreak" to streak, "longestStreak" to maxOf(before.longest, streak),
-                "coins" to FieldValue.increment(reward.toLong())))
-            tx.set(ledger, mapOf("type" to "daily_checkin", "day" to today, "cycle" to cycle,
-                "amount" to reward, "createdAt" to stamp))
-        }.await()
+    suspend fun dailyCheckIn(claim: Boolean): Map<*, *> {
+        val name = if (claim) "claimDailyCheckIn" else "getDailyCheckIn"
+        return com.google.firebase.functions.FirebaseFunctions.getInstance("us-central1")
+            .getHttpsCallable(name).withTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+            .call().await().data as? Map<*, *> ?: error("Invalid check-in response.")
     }
 
     suspend fun streakDays(uid: String, today: Long): Set<Long> = coroutineScope {

@@ -11,6 +11,7 @@ setGlobalOptions({region:'us-central1', minInstances:0, maxInstances:5, memory:'
 const db=getFirestore();
 const rtdb=getDatabase();
 const requireUser=(uid:string|undefined, app?:unknown)=>{if(!uid) throw new HttpsError('unauthenticated','Sign in required'); if(!app) throw new HttpsError('failed-precondition','App Check required'); return uid;};
+export {getDailyCheckIn, claimDailyCheckIn} from './checkin.js';
 export {getReferralCode, attachReferral, administerReferral, getReferralHistory} from './referrals.js';
 
 const sessions = db.collection('onlineSessions');

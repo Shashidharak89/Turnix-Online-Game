@@ -51,6 +51,10 @@ internal fun SkeletonScreen(kind: String) {
         phase
     } else 0f
     when (kind) {
+        "checkin" -> {
+            SkeletonBar(140.dp, p)
+            repeat(2) { SkeletonBar(72.dp, p) }
+        }
         "referrals" -> {
             SkeletonBar(120.dp, p)
             repeat(3) { SkeletonBar(56.dp, p) }

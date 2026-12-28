@@ -29,6 +29,10 @@ test('only the server can award coins or modify an authoritative result', async 
     await assertFails(setDoc(doc(db,'leaderboards','week-test','players',user),{uid:user,wins:1}));
     await assertFails(updateDoc(doc(db,'onlineMatches',match), {status:'won', reward:{winnerUid:user, amount:10}}));
     await assertFails(updateDoc(doc(db,'users',user), {coins:increment(10)}));
+    await assertFails(updateDoc(doc(db,'users',user), {loginStreak:99, lastEligibleLoginDay:99999}));
+    await assertFails(updateDoc(doc(db,'users',user), {lastCheckinDay:99999, currentStreak:99, coins:increment(10)}));
+    await assertFails(setDoc(doc(db,'users',user,'coinTransactions','checkin-99999'),
+      {type:'daily_checkin', amount:10, createdAt:serverTimestamp()}));
     await assertFails(updateDoc(doc(db,'users',user), {verifiedOnlineWins:increment(1)}));
     await assertFails(setDoc(doc(db,'users',user,'coinTransactions',`online-${match}`),
       {type:'online_win', amount:10, matchId:match, createdAt:serverTimestamp()}));

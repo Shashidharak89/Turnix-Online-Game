@@ -80,6 +80,13 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
     val battle = vm.match
     val systemAnimatorEnabled = rememberSystemAnimatorEnabled()
     val appResumed = rememberIsAppResumed()
+    LaunchedEffect(appResumed, vm.today, vm.checkinReady, vm.uid) {
+        if (appResumed && vm.checkinReady) {
+            val midnight = TurnixCalendar.instant(vm.today.plusDays(1))
+            delay((midnight - vm.estimatedServerTime()).coerceAtLeast(0) + 250)
+            vm.onForeground()
+        }
+    }
     val motionEnabled = vm.animationsEnabled && systemAnimatorEnabled
     val pageVisit = remember(page) { vm.motionSession.onPageChanged(page) }
     val activeBattle = page == Page.Online && battle?.status == "active"
@@ -203,7 +210,7 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
                             Page.Coins -> Wallet(vm.profile.coins, vm.profileCached, vm.busy, pageVisit,
                                 { vm.findMatch(GameKind.TicTacToe) }, { navigate(Page.History) }, { navigate(Page.Checkin) })
                             Page.History -> History(vm)
-                            Page.Profile -> ProfileScreen(vm.profile, vm.checkin.effective(vm.today.toEpochDay()), ::navigate)
+                            Page.Profile -> ProfileScreen(vm.profile, vm.loginStreak, ::navigate)
                             Page.Settings -> Settings(vm.haptics, vm::setVibration, vm.animationsEnabled, vm::setAnimations, ::navigate) {
                                 scope.launch { signOut() }
                             }

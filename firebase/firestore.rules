@@ -85,29 +85,6 @@ service cloud.firestore {
         : day - ist(t).day() + 1;
     }
     function windowId(t, scope) { return scope + '-' + string(windowStart(t, scope)); }
-    function checkinId(day) { return 'checkin-' + string(day); }
-    function validCheckin(uid, before, after) {
-      let day = localDay(request.time);
-      let old = before.get('lastCheckinDay', -1);
-      let streak = old == day-1 ? before.currentStreak+1 : 1;
-      let cycle = (streak-1)%7+1;
-      let reward = cycle == 7 ? 10 : cycle;
-      let ledger = ledgerPath(uid, checkinId(day));
-      return old < day && after.diff(before).affectedKeys().hasOnly(
-          ['lastCheckinDay','currentStreak','longestStreak','lastCheckinAt','coins'])
-        && after.lastCheckinDay == day && after.currentStreak == streak
-        && after.longestStreak == mathMax(streak, before.get('longestStreak',0))
-        && after.lastCheckinAt == request.time && after.coins == before.coins + reward
-        && !exists(ledger) && getAfter(ledger).data == {'type':'daily_checkin','amount':reward,
-          'day':day,'cycle':cycle,'createdAt':request.time};
-    }
-    function checkinLedger(uid,id,d) {
-      let day = localDay(request.time);
-      return id == checkinId(day) && d.type == 'daily_checkin'
-        && get(userPath(uid)).data.get('lastCheckinDay', -1) < day
-        && getAfter(userPath(uid)).data.lastCheckinDay == day
-        && getAfter(userPath(uid)).data.lastCheckinAt == request.time;
-    }
     function progressPath(uid,period) {
       return /databases/$(database)/documents/users/$(uid)/missionProgress/$(period);
     }
@@ -172,14 +149,11 @@ service cloud.firestore {
         && request.resource.data.uid == uid && identity(request.resource.data)
         && request.resource.data.role == 'user' && request.resource.data.coins == 0
         && request.resource.data.createdAt == request.time;
-      allow update: if owner(uid) && (
-        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl'])
-          && identity(request.resource.data))
-        || validCheckin(uid, resource.data, request.resource.data));
+      allow update: if owner(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl'])
+        && identity(request.resource.data);
       match /coinTransactions/{id} {
         allow get, list: if owner(uid);
-        allow create: if owner(uid) && id.matches('checkin-[0-9]+')
-          && checkinLedger(uid,id,request.resource.data);
       }
       match /clock/{id} {
         allow get: if owner(uid) && id == 'now';

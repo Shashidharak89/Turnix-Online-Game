@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -45,7 +47,12 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     var missionReward by mutableStateOf<Mission?>(null); private set
     private var checkinJob: Job? = null
     private var progressionJob: Job? = null
-    private var lastClockDeviceDay: java.time.LocalDate? = null
+    private val bootCount = android.provider.Settings.Global.getInt(
+        app.contentResolver, android.provider.Settings.Global.BOOT_COUNT, -1)
+    var checkinReady by mutableStateOf(false); private set
+    var rewardedCheckinDay by mutableLongStateOf(-1L); private set
+    var loginStreak by mutableIntStateOf(0); private set
+    var longestLoginStreak by mutableIntStateOf(0); private set
     private var lastClockElapsed = 0L
     private var lastClockTime = 0L
     fun estimatedServerTime(): Long = if (lastClockTime == 0L) System.currentTimeMillis()
@@ -104,7 +111,8 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         initJob?.cancel(); netJob?.cancel(); checkinJob?.cancel(); progressionJob?.cancel()
         stopListeners(); uid=user; busy=false
         checkin=Checkin(); checkinBusy=false; checkinError=false; progressionBusy=false; progressionError=false
-        lastClockDeviceDay=null; lastClockTime=0; seasons=emptyList(); missionBoard=null; missionReward=null
+        checkinReady=false; rewardedCheckinDay=-1; loginStreak=0; longestLoginStreak=0
+        lastClockTime=0; seasons=emptyList(); missionBoard=null; missionReward=null
         streakDays=emptySet(); currentSeason=null; selectedGame=GameKind.TicTacToe
         profile=Profile(); history=emptyList(); historyLoading=false; match=null; waitingUntil=null; message=null
         accountError=false; historyError=false; matchError=false; profileCached=false
@@ -139,7 +147,23 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
                             snap.getString("role").orEmpty(),
                             snap.getLong("coins") ?: 0, snap.getString("photoUrl").orEmpty()
                         )
-                        checkin = Checkin.read(snap)
+                        val observedCheckin = Checkin.read(snap)
+                        if (observedCheckin.day >= checkin.day) checkin = observedCheckin
+                        loginStreak = snap.getLong("loginStreak")?.toInt() ?: checkin.effective(today.toEpochDay())
+                        longestLoginStreak = snap.getLong("longestLoginStreak")?.toInt() ?: checkin.longest
+                        if (lastClockTime == 0L && bootCount >= 0 && prefs.getInt("daily_boot_$user", -2) == bootCount) {
+                            val anchor = prefs.getLong("daily_time_$user", 0)
+                            val elapsed = prefs.getLong("daily_elapsed_$user", -1)
+                            val current = android.os.SystemClock.elapsedRealtime()
+                            if (anchor > 0 && elapsed in 0..current &&
+                                TurnixCalendar.date(anchor) == TurnixCalendar.date(anchor + current - elapsed) &&
+                                snap.getLong("lastEligibleLoginDay") == TurnixCalendar.date(anchor).toEpochDay()) {
+                                lastClockTime = anchor
+                                lastClockElapsed = elapsed
+                                today = TurnixCalendar.date(anchor)
+                                checkinReady = true
+                            }
+                        }
                         val reconnected = profileCached && !snap.metadata.isFromCache
                         profileCached = snap.metadata.isFromCache
                         if (page == Page.Loading) {
@@ -250,7 +274,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         page=target
         if(target==Page.History)listenHistory()
         if(target in listOf(Page.Streak, Page.Season, Page.Medals, Page.Missions)) refreshProgression()
-        if(target==Page.Checkin) onForeground()
+        if(target==Page.Checkin || target==Page.Streak) onForeground()
     }
     private fun historyQuery(user: String) = db.collection("users").document(user)
         .collection("coinTransactions").orderBy("createdAt", Query.Direction.DESCENDING)
@@ -521,34 +545,44 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         action { repository.move(state.id, cell, state.revision) }
     }
 
-    fun onForeground(force: Boolean = false) {
+    fun claimDailyCheckIn() = syncCheckin(claim = true)
+    fun retryDailyStatus() = syncCheckin(claim = false)
+    fun onForeground() {
+        if (checkinReady && TurnixCalendar.date(estimatedServerTime()) == today) return
+        checkinReady = false
+        syncCheckin(claim = false)
+    }
+
+    private fun syncCheckin(claim: Boolean) {
         val user = uid ?: return
-        val deviceDay = TurnixCalendar.date(System.currentTimeMillis())
-        val elapsed = android.os.SystemClock.elapsedRealtime()
-        val estimated = TurnixCalendar.date(if (lastClockTime == 0L) System.currentTimeMillis()
-            else lastClockTime + elapsed - lastClockElapsed)
-        if (checkinBusy || page == Page.Loading ||
-            (!force && lastClockDeviceDay == deviceDay && estimated == today &&
-                checkin.day == today.toEpochDay())) return
+        val gen = generation
+        if (checkinBusy || page == Page.Loading) return
         checkinBusy = true
         checkinError = false
         checkinJob = viewModelScope.launch {
             try {
-                val now = progression.serverNow(user)
-                lastClockTime = now
+                val result = progression.dailyCheckIn(claim)
+                if (gen != generation) return@launch
+                fun number(key: String) = (result[key] as Number).toLong()
+                lastClockTime = number("serverTime")
                 lastClockElapsed = android.os.SystemClock.elapsedRealtime()
-                lastClockDeviceDay = deviceDay
-                today = TurnixCalendar.date(now)
-                progression.checkIn(user,today.toEpochDay())
+                today = java.time.LocalDate.ofEpochDay(number("today"))
+                checkin = Checkin(number("day"), number("streak").toInt(), number("longest").toInt())
+                loginStreak = number("loginStreak").toInt()
+                longestLoginStreak = number("longestLoginStreak").toInt()
+                checkinReady = true
+                if (result["awarded"] == true) rewardedCheckinDay = today.toEpochDay()
+                prefs.edit().putInt("daily_boot_$user", bootCount)
+                    .putLong("daily_time_$user", lastClockTime).putLong("daily_elapsed_$user", lastClockElapsed).apply()
                 if (currentSeason?.id != TurnixCalendar.season(today)) {
-                    try { currentSeason = progression.currentSeason(user,today) }
+                    try { currentSeason = progression.currentSeason(user, today) }
                     catch (error: CancellationException) { throw error }
                     catch (_: Exception) { /* Season pages retry their own load. */ }
                 }
                 if (page in listOf(Page.Missions, Page.Season, Page.Medals, Page.Streak)) refreshProgression()
             } catch (error: CancellationException) { throw error }
-            catch (_: Exception) { checkinError = true }
-            finally { checkinBusy = false }
+            catch (_: Exception) { if (gen == generation) checkinError = true }
+            finally { if (gen == generation) checkinBusy = false }
         }
     }
 
