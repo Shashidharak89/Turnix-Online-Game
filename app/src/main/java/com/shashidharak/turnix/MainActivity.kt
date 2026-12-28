@@ -66,7 +66,9 @@ class MainActivity : ComponentActivity() {
             CredentialManager.create(this).clearCredentialState(ClearCredentialStateRequest())
         } catch (error: CancellationException) {
             throw error
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            FirebaseDiagnostics.log("GoogleCredential", "clearCredentialState", "CredentialManager", error,
+                authReady = FirebaseAuth.getInstance().currentUser != null)
             vm.showMessage("Signed out. The device could not clear its Google account selection.")
         }
     }

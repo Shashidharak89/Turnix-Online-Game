@@ -20,6 +20,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
+import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
 import java.time.DayOfWeek
@@ -60,6 +61,7 @@ internal fun LeaderboardScreen(uid: String, now: () -> Long, cache: MutableMap<S
     var append by remember { mutableStateOf(false) }
     var loading by remember(key) { mutableStateOf(true) }
     var error by remember(key) { mutableStateOf(false) }
+    var errorMessage by remember(key) { mutableStateOf("Could not refresh rankings. Check your connection.") }
     var page by remember(key) { mutableStateOf(cache[key]) }
 
     fun load(more: Boolean) {
@@ -77,6 +79,7 @@ internal fun LeaderboardScreen(uid: String, now: () -> Long, cache: MutableMap<S
         val query = if (tail == null) sorted else sorted.startAfter(tail.wins, tail.uid)
         loading = true
         error = false
+        errorMessage = "Could not refresh rankings. Check your connection."
         try {
             val result = query.limit(21).get(Source.SERVER).await()
             val rows = result.documents.take(20).map { it.player() }
@@ -89,13 +92,19 @@ internal fun LeaderboardScreen(uid: String, now: () -> Long, cache: MutableMap<S
                 own, position, result.size() > 20).also { cache[key] = it }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            FirebaseDiagnostics.log("Firestore", "loadLeaderboard", "leaderboards/{period}/players", failure,
+                authReady = FirebaseAuth.getInstance().currentUser != null)
+            errorMessage = FirebaseDiagnostics.userMessage(failure, "Could not refresh rankings. Check your connection.")
             if (page == null) {
                 try {
                     val cached = sorted.limit(20).get(Source.CACHE).await().documents.map { it.player() }
                     if (cached.isNotEmpty()) page = RankingPage(cached, null, null, false)
                 } catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { /* No cached ranking is available. */ }
+                catch (cacheFailure: Exception) {
+                    FirebaseDiagnostics.log("Firestore", "loadCachedLeaderboard", "leaderboards/{period}/players", cacheFailure,
+                        authReady = FirebaseAuth.getInstance().currentUser != null)
+                }
             }
             error = true
         } finally {
@@ -126,7 +135,7 @@ internal fun LeaderboardScreen(uid: String, now: () -> Long, cache: MutableMap<S
                             verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             if (data == null && loading) item { SkeletonScreen("leaderboard") }
                             if (error) item {
-                                Text("Could not refresh rankings. Check your connection.")
+                                Text(errorMessage)
                                 TextButton(onClick = { load(false) }) { Text("Retry") }
                             }
                             if (data != null) {

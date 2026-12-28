@@ -1,6 +1,7 @@
 package com.shashidharak.turnix
 
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -45,9 +46,16 @@ class TurnixRepository(private val db: FirebaseFirestore) {
         }.await()
     }
 
-    private suspend fun call(name: String, data: Map<String, Any> = emptyMap()): Map<*, *> =
+    private suspend fun call(name: String, data: Map<String, Any> = emptyMap()): Map<*, *> = try {
         functions.getHttpsCallable(name).withTimeout(35, TimeUnit.SECONDS)
             .call(data).await().data as? Map<*, *> ?: error("Invalid server response.")
+    } catch (error: kotlinx.coroutines.CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        FirebaseDiagnostics.log("Functions", name, "callable", error,
+            authReady = FirebaseAuth.getInstance().currentUser != null, region = "asia-southeast1")
+        throw error
+    }
 
     suspend fun join(game: GameKind): SearchResult = searchResult(
         call("createOnlineMatch", mapOf("game" to game.id)), game
@@ -71,6 +79,8 @@ class TurnixRepository(private val db: FirebaseFirestore) {
                 .call(mapOf("matchId" to id, "sequence" to sequence, "action" to index))
                 .await()
         } catch (error: FirebaseFunctionsException) {
+            FirebaseDiagnostics.log("Functions", "submitOnlineMove", "callable", error,
+                authReady = FirebaseAuth.getInstance().currentUser != null, region = "asia-southeast1")
             val message = when (error.code) {
                 FirebaseFunctionsException.Code.UNAVAILABLE,
                 FirebaseFunctionsException.Code.DEADLINE_EXCEEDED ->

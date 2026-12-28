@@ -19,6 +19,7 @@ import com.android.installreferrer.api.InstallReferrerClient
 import com.android.installreferrer.api.InstallReferrerStateListener
 import com.google.firebase.functions.FirebaseFunctions
 import com.google.firebase.functions.FirebaseFunctionsException
+import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
@@ -49,7 +50,11 @@ private suspend fun installReferral(context: Context): String? = withTimeoutOrNu
                 }
                 override fun onInstallReferrerServiceDisconnected() = complete(null)
             })
-        } catch (_: Exception) { complete(null) }
+        } catch (error: Exception) {
+            FirebaseDiagnostics.log("InstallReferrer", "readInstallReferral", "PlayInstallReferrer", error,
+                authReady = FirebaseAuth.getInstance().currentUser != null)
+            complete(null)
+        }
     }
 }
 
@@ -87,10 +92,12 @@ internal fun ReferralScreen(cache: ReferralCache) {
     var more by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf("Could not refresh invitations. Check your connection.") }
     var copied by remember { mutableStateOf("") }
     LaunchedEffect(request) {
         busy = true
         error = false
+        errorMessage = "Could not refresh invitations. Check your connection."
         try {
             if (cache.code.isBlank()) cache.code = referralCall("getReferralCode")["code"] as String
             val args = if (more) cache.next?.let { mapOf("after" to it) }.orEmpty() else emptyMap()
@@ -100,7 +107,12 @@ internal fun ReferralScreen(cache: ReferralCache) {
             cache.summary = data
             cache.next = data["next"] as? String
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { error = true }
+        catch (failure: Exception) {
+            FirebaseDiagnostics.log("Functions", "getReferralCodeAndHistory", "callable", failure,
+                authReady = FirebaseAuth.getInstance().currentUser != null, region = "asia-southeast1")
+            error = true
+            errorMessage = FirebaseDiagnostics.userMessage(failure, "Could not refresh invitations. Check your connection.")
+        }
         finally { busy = false }
     }
     val colors = if (isSystemInDarkTheme()) darkColorScheme(surface = Panel, onSurface = White,
@@ -111,7 +123,7 @@ internal fun ReferralScreen(cache: ReferralCache) {
                 val stats = cache.summary
                 if (busy && stats == null) SkeletonScreen("referrals")
                 if (error) {
-                    Text("Could not refresh invitations. Check your connection.")
+                    Text(errorMessage)
                     TextButton({ more = false; request++ }) { Text("Retry") }
                 }
                 if (cache.code.isNotBlank()) {

@@ -15,6 +15,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "789147590352-hshsd5d183subujpr0rtad2op8uc9q0r.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.shashidharak.turnix",
+            "certificate_hash": "cad3fa465dafaab679943fde5270b86d92a78ab5"
+          }
+        },
+        {
           "client_id": "789147590352-k7io0lomr1642gem138kdtbh92jhgfgm.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {

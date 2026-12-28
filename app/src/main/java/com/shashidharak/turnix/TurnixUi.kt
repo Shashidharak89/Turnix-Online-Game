@@ -181,7 +181,9 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
                                         vm.showMessage("Google sign-in canceled.")
                                     } catch (error: CancellationException) {
                                         throw error
-                                    } catch (_: Exception) {
+                                    } catch (error: Exception) {
+                                        FirebaseDiagnostics.log("FirebaseAuth", "googleSignIn", "GoogleCredential/FirebaseAuth", error,
+                                            authReady = vm.uid != null)
                                         vm.showMessage("Google sign-in failed. Try again.")
                                     } finally {
                                         loginBusy = false

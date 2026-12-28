@@ -141,9 +141,11 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
                         if (gen != generation) return@addSnapshotListener
                         if (error != null || snap?.exists() != true) {
                             if (snap?.metadata?.isFromCache == true) return@addSnapshotListener
+                            error?.let { FirebaseDiagnostics.log("Firestore", "listenProfile", "users/{authenticatedUid}", it, authReady = auth.currentUser != null) }
                             accountError = true
                             profileCached = true
-                            message = "Profile unavailable. Check your connection and retry."
+                            message = error?.let { FirebaseDiagnostics.userMessage(it, "Profile unavailable. Check your connection and retry.") }
+                                ?: "Your profile is not available yet. Retry after reconnecting."
                             return@addSnapshotListener
                         }
                         if (snap.metadata.hasPendingWrites()) return@addSnapshotListener
@@ -182,8 +184,9 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
                 throw e
             } catch (e: Exception) {
                 if (gen == generation) {
+                    FirebaseDiagnostics.log("Firestore", "ensureProfile", "users/{authenticatedUid}", e, authReady = auth.currentUser != null)
                     accountError = true
-                    message = actionError(e)
+                    message = FirebaseDiagnostics.userMessage(e, actionError(e))
                 }
             }
         }
@@ -214,7 +217,8 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
             .addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
                 if (gen != generation || !onlineVisible) return@addSnapshotListener
                 if (error != null) {
-                    message = "Could not restore online play. Tap Play online to reconnect."
+                    FirebaseDiagnostics.log("Firestore", "listenOnlineSession", "onlineSessions/{authenticatedUid}", error, authReady = auth.currentUser != null)
+                    message = FirebaseDiagnostics.userMessage(error, "Could not restore online play. Tap Play online to reconnect.")
                     return@addSnapshotListener
                 }
                 if (snap == null || snap.metadata.isFromCache || snap.metadata.hasPendingWrites()) return@addSnapshotListener
@@ -231,7 +235,9 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
                                 if (gen == generation && expiry != null &&
                                     expiry > estimatedServerTime() && page == Page.Home && !busy) startWaiting(expiry, game)
                             } catch (e: CancellationException) { throw e }
-                            catch (_: Exception) { /* Joining again rechecks the server queue. */ }
+                            catch (error: Exception) {
+                                FirebaseDiagnostics.log("Firestore", "restoreOnlineSearch", "onlineSessions/{authenticatedUid}", error, authReady = auth.currentUser != null)
+                            }
                         }
                     }
                     else -> if (page == Page.Queue) {
@@ -272,6 +278,8 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
                 if (auth.currentUser?.uid == account) dismissReferralOnboarding()
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
+                FirebaseDiagnostics.log("Functions", "attachReferral", "callable", error,
+                    authReady = auth.currentUser != null, region = "asia-southeast1")
                 if (auth.currentUser?.uid == account) referralMessage = referralError(error)
             } finally { referralBusy = false }
         }
@@ -324,8 +332,14 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         historyListener = historyQuery(user).limit(50).addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
             if (uid != user || page != Page.History || snap?.metadata?.hasPendingWrites() == true) return@addSnapshotListener
             historyLoading = false
+            error?.let { FirebaseDiagnostics.log("Firestore", "listenCoinTransactions", "users/{authenticatedUid}/coinTransactions", it, authReady = auth.currentUser != null) }
             historyError = error != null || (snap?.metadata?.isFromCache == true && snap.isEmpty)
-            if (historyError || snap == null) return@addSnapshotListener
+            if (historyError) {
+                message = error?.let { FirebaseDiagnostics.userMessage(it, "Transaction history could not be loaded. Retry when connected.") }
+                    ?: "No cached transaction history is available while offline."
+                return@addSnapshotListener
+            }
+            if (snap == null) return@addSnapshotListener
             val next = snap.documents.map(::ledgerEntry)
             if (historyOlder.isNotEmpty() || historyJob?.isActive == true) historyOlder = (historyHead + historyOlder).distinctBy { it.id }
             historyHead = next
@@ -353,7 +367,10 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
                     historyMore = page.size() == 50
                 }
             } catch (error: CancellationException) { throw error }
-            catch (_: Exception) { message = "Could not load more transactions. Try again." }
+            catch (error: Exception) {
+                FirebaseDiagnostics.log("Firestore", "loadOlderCoinTransactions", "users/{authenticatedUid}/coinTransactions", error, authReady = auth.currentUser != null)
+                message = FirebaseDiagnostics.userMessage(error, "Could not load more transactions. Try again.")
+            }
             finally { historyLoading = false }
         }
     }
@@ -368,7 +385,12 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
             try {
                 block(user)
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { if (gen == generation) message = actionError(e) }
+            catch (e: Exception) {
+                if (gen == generation) {
+                    FirebaseDiagnostics.log("Firebase", "userAction", "authenticated-user-scope", e, authReady = auth.currentUser != null)
+                    message = actionError(e)
+                }
+            }
             finally { if (gen == generation) busy = false }
         }
     }
@@ -381,8 +403,11 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
                 "The server rejected this action. The turn or search may have expired. Try again if the problem persists."
             FirebaseFirestoreException.Code.ABORTED ->
                 "Another player updated the game. Try again."
-            else -> if (error is IllegalStateException) error.message ?: "The board has changed."
+            else -> FirebaseDiagnostics.userMessage(
+                error,
+                if (error is IllegalStateException) error.message ?: "The board has changed."
                 else "Turnix could not complete the request. Try again."
+            )
         }
 
     private fun startWaiting(expiry: Long, game: GameKind) {
@@ -441,11 +466,23 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         matchError = false
         if (!onlineVisible) return
 
-        fun accept(data: Map<*, *>, cached: Boolean) {
+        fun accept(data: Map<*, *>, cached: Boolean, service: String) {
             if (matchId != id || !onlineVisible) return
-            val incoming = (data["version"] as? Number)?.toLong() ?: return
+            val incoming = (data["version"] as? Number)?.toLong() ?: run {
+                FirebaseDiagnostics.log(service, "decodeAuthoritativeMatch", "authoritativeMatches/{matchId}",
+                    IllegalStateException("Match version is missing."), authReady = auth.currentUser != null)
+                matchError = true
+                message = "Match state could not be read. Reconnect and retry."
+                return
+            }
             if (incoming < acceptedMatchVersion || incoming == acceptedMatchVersion && match?.cached == cached) return
-            val battle = readOnlineBattle(id, data, cached) ?: return
+            val battle = readOnlineBattle(id, data, cached) ?: run {
+                FirebaseDiagnostics.log(service, "decodeAuthoritativeMatch", "authoritativeMatches/{matchId}",
+                    IllegalStateException("Match state schema is invalid."), authReady = auth.currentUser != null)
+                matchError = true
+                message = "Match state could not be read. Reconnect and retry."
+                return
+            }
             acceptedMatchVersion = incoming
             matchError = false
             match = battle
@@ -459,7 +496,13 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
                         val cells = repository.fleetCells(id, user)
                         if (matchId == id && uid == user) onlineFleetCells = cells
                     } catch (error: CancellationException) { throw error }
-                    catch (_: Exception) { /* A later snapshot or manual reconnect retries. */ }
+                    catch (error: Exception) {
+                        FirebaseDiagnostics.log("Firestore", "readOwnFleet", "onlineFleets/{matchId}/players/{authenticatedUid}", error, authReady = auth.currentUser != null)
+                        if (matchId == id && uid == user) {
+                            matchError = true
+                            message = FirebaseDiagnostics.userMessage(error, "Could not load your fleet. Reconnect to the match and retry.")
+                        }
+                    }
                 }
             }
         }
@@ -468,11 +511,12 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
             .addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
                 if (matchId != id) return@addSnapshotListener
                 if (error != null) {
+                    FirebaseDiagnostics.log("Firestore", "listenOnlineMatch", "onlineMatches/{matchId}", error, authReady = auth.currentUser != null)
                     matchError = true
                     match = match?.copy(cached = true)
-                    message = "Match unavailable. Reconnect to continue."
+                    message = FirebaseDiagnostics.userMessage(error, "Match unavailable. Reconnect to continue.")
                 } else if (snap != null) {
-                    snap.data?.let { accept(it, snap.metadata.isFromCache) }
+                    snap.data?.let { accept(it, snap.metadata.isFromCache, "Firestore") }
                 }
             }
         val live = com.google.firebase.database.FirebaseDatabase.getInstance()
@@ -481,10 +525,11 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
             override fun onDataChange(snapshot: com.google.firebase.database.DataSnapshot) {
                 // RTDB does not identify cached snapshots. Firestore confirms connectivity.
                 val cached = match?.cached != false
-                (snapshot.value as? Map<*, *>)?.let { accept(it, cached) }
+                (snapshot.value as? Map<*, *>)?.let { accept(it, cached, "RealtimeDatabase") }
             }
             override fun onCancelled(error: com.google.firebase.database.DatabaseError) {
                 // Firestore remains subscribed if the mirror cannot be read.
+                FirebaseDiagnostics.log("RealtimeDatabase", "listenAuthoritativeMatch", "authoritativeMatches/{matchId}", error, authReady = auth.currentUser != null)
             }
         }
         live.addValueEventListener(listener)
@@ -610,11 +655,19 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
                 if (currentSeason?.id != TurnixCalendar.season(today)) {
                     try { currentSeason = progression.currentSeason(user, today) }
                     catch (error: CancellationException) { throw error }
-                    catch (_: Exception) { /* Season pages retry their own load. */ }
+                    catch (error: Exception) {
+                        FirebaseDiagnostics.log("Firestore", "readCurrentSeason", "users/{authenticatedUid}/seasons/{seasonId}", error, authReady = auth.currentUser != null)
+                    }
                 }
                 if (page in listOf(Page.Missions, Page.Season, Page.Medals, Page.Streak)) refreshProgression()
             } catch (error: CancellationException) { throw error }
-            catch (_: Exception) { if (gen == generation) checkinError = true }
+            catch (error: Exception) {
+                if (gen == generation) {
+                    FirebaseDiagnostics.log("Functions", if (claim) "claimDailyCheckIn" else "getDailyCheckIn", "callable", error, authReady = auth.currentUser != null, region = "asia-southeast1")
+                    checkinError = true
+                    message = FirebaseDiagnostics.userMessage(error, "Daily check-in data could not be loaded. Check your connection and retry.")
+                }
+            }
             finally { if (gen == generation) checkinBusy = false }
         }
     }
@@ -650,7 +703,11 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
                     else -> Unit
                 }
             } catch (error: CancellationException) { throw error }
-            catch (_: Exception) { progressionError = true }
+            catch (error: Exception) {
+                FirebaseDiagnostics.log("Firebase", "loadProgression:${target.name}", "users/{authenticatedUid}/progression", error, authReady = auth.currentUser != null)
+                progressionError = true
+                message = FirebaseDiagnostics.userMessage(error, "Progression data could not be loaded. Check your connection and retry.")
+            }
             finally { progressionBusy = false }
         }
     }
@@ -680,7 +737,11 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
                     currentSeason = updated.season
                 }
             } catch (error: CancellationException) { throw error }
-            catch (_: Exception) { progressionError = true }
+            catch (error: Exception) {
+                FirebaseDiagnostics.log("Functions", "claimMissionReward", "callable", error, authReady = auth.currentUser != null, region = "asia-southeast1")
+                progressionError = true
+                message = FirebaseDiagnostics.userMessage(error, "Mission reward could not be confirmed. Retry in a moment.")
+            }
             finally { progressionBusy = false }
         }
     }
