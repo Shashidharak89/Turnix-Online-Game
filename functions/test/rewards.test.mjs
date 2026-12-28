@@ -56,4 +56,16 @@ test('emulator concurrently settles exactly one reward and never creates a draw 
     assert.deepEqual(await settle(drawnMatch, players[0]), {winnerUid:null, amount:0});
     assert.equal((await wallet.collection('coinTransactions').doc(`online-${drawnMatch.id}`).get()).exists, false);
     assert.equal((await db.doc(`leaderboards/all/players/${players[0]}`).get()).get('wins'), 1);
+    const moreMatches = await Promise.all(Array.from({length:4}, async () => {
+      const ref = db.collection('onlineMatches').doc();
+      await ref.set(data);
+      return ref;
+    }));
+    await Promise.all(moreMatches.slice(0,2).map(ref => settle(ref, players[0])));
+    for (const ref of moreMatches.slice(2)) await settle(ref, players[1]);
+    assert.equal((await db.doc(`leaderboards/all/players/${players[0]}`).get()).get('wins'), 5);
+    const day = leaderboardPeriods(completedAt).today;
+    const pair = await db.doc(`leaderboardPairReview/${day}/${players[0]}/${players[1]}`).get();
+    assert.equal(pair.get('review'), true);
+    assert.equal(pair.get('completedWins'), 5);
   });
