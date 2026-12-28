@@ -75,6 +75,7 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
     var loginBusy by remember { mutableStateOf(false) }
     var returnPage by rememberSaveable { mutableStateOf(Page.Home) }
     val page = vm.page
+    val referralCache = remember(vm.uid) { ReferralCache() }
     val rankingsCache = remember(vm.uid) { mutableMapOf<String, RankingPage>() }
     val battle = vm.match
     val systemAnimatorEnabled = rememberSystemAnimatorEnabled()
@@ -184,6 +185,7 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
                                     Action("Sign out", { scope.launch { signOut() } }, kind = ButtonKind.Danger)
                                 } else Loading("Preparing your account…")
                             }
+                            Page.Referrals -> ReferralScreen(referralCache)
                             Page.Leaderboard -> Unit
                             Page.Home -> Home(vm, ::navigate)
                             Page.GameSelection -> GameSelection(vm.selectedGame, vm.busy, { vm.findMatch() }) { vm.go(Page.Practice) }
@@ -237,6 +239,9 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
                 }
             }
         }
+        if (vm.referralOnboarding && vm.uid != null) {
+            ReferralOnboarding(vm.referralBusy, vm.referralMessage, vm::applyReferral, vm::dismissReferralOnboarding)
+        }
         if (confirmLeave && activeBattle) {
             AlertDialog(
                 onDismissRequest = { confirmLeave = false },
@@ -256,6 +261,7 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
 private fun Header(page: Page, battle: Battle?, game: GameKind, profile: Profile, back: () -> Unit,
                    account: () -> Unit, wallet: () -> Unit) {
     val title = when (page) {
+        Page.Referrals -> "Refer & Earn"
         Page.Leaderboard -> "Leaderboard"
         Page.Home -> "Turnix"
         Page.GameSelection -> game.title
@@ -380,6 +386,7 @@ private fun Home(vm: TurnixViewModel, navigate: (Page) -> Unit) {
             }
         }
     }
+    MenuRow("Refer & Earn", enabled = !vm.busy) { navigate(Page.Referrals) }
     MenuRow("Leaderboard", enabled = !vm.busy) { navigate(Page.Leaderboard) }
     Text("All games", fontSize = 21.sp, fontWeight = FontWeight.Bold)
     GameKind.entries.chunked(2).forEach { pair ->
@@ -669,8 +676,11 @@ private fun History(vm: TurnixViewModel) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                         StatusBadge(true, 32)
                         Column(Modifier.weight(1f)) {
-                            Text(if (entry.type == "daily_checkin") "Daily check-in · Day ${entry.cycle}" else
-                                "${entry.game.title} battle win", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(when (entry.type) {
+                                "daily_checkin" -> "Daily check-in · Day ${entry.cycle}"
+                                "referral_reward" -> "Referral reward"
+                                else -> "${entry.game.title} battle win"
+                            }, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             Text(entry.date?.let { DateFormat.getDateTimeInstance().format(Date(it)) }
                                 ?: "Verified match", color = Muted, fontSize = 11.sp)
                         }
@@ -804,6 +814,7 @@ private fun AccountMenu(profile: Profile, enabled: Boolean, close: () -> Unit,
                     MenuRow("Missions", R.drawable.turnix_history_tab, enabled) { navigate(Page.Missions) }
                     MenuRow("Season & Medals", R.drawable.turnix_medal_gold, enabled) { navigate(Page.Season) }
                     MenuRow("Settings", R.drawable.turnix_menu_3, enabled) { navigate(Page.Settings) }
+                    MenuRow("Refer & Earn", enabled = enabled) { navigate(Page.Referrals) }
                     MenuRow("Leaderboard", enabled = enabled) { navigate(Page.Leaderboard) }
                     MenuRow("About Turnix", R.drawable.turnix_menu_4, enabled) { navigate(Page.About) }
                     Spacer(Modifier.weight(1f))

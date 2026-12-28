@@ -612,6 +612,14 @@ service cloud.firestore {
         && a.phase == 'setup' && !a.ready[side] && b.ready[side] && b.updatedAt == request.time
         && d == {'cells':d.cells} && validFleet(d.cells);
     }
+    // Referral callables return an owner-scoped projection. Internal records and review flags
+    // are denied to Android, including document reads by either participant.
+    match /referrals/{id} { allow read, write: if false; }
+    match /referralCodes/{id} { allow read, write: if false; }
+    match /referralAccounts/{id} { allow read, write: if false; }
+    match /referralStats/{id} { allow read, write: if false; }
+    match /referralReview/{id} { allow read, write: if false; }
+    match /referralConfig/{id} { allow read, write: if false; }
     match /leaderboards/{period}/players/{uid} {
       allow get, list: if google();
     }

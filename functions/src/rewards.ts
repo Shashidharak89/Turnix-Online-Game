@@ -1,3 +1,4 @@
+import {planReferralProgress} from './referrals.js';
 import {FieldValue, type DocumentSnapshot, type Transaction} from 'firebase-admin/firestore';
 import {recordLeaderboardWin} from './leaderboard.js';
 import {HttpsError} from 'firebase-functions/v2/https';
@@ -22,6 +23,7 @@ export async function settleReward(
   const previous = match.get('reward');
   if (previous) return previous as {winnerUid: string | null; amount: number};
   const reward = {winnerUid: winner, amount: winner === null ? 0 : 10};
+  const applyReferrals = await planReferralProgress(tx, match.ref.firestore, match.get('playerIds'), completedAt);
   if (winner !== null) {
     const wallet = match.ref.firestore.doc(`users/${winner}`);
     const ledger = wallet.collection('coinTransactions').doc(`online-${match.id}`);
@@ -35,6 +37,7 @@ export async function settleReward(
     });
     tx.update(wallet, {coins: FieldValue.increment(reward.amount), verifiedOnlineWins: FieldValue.increment(1)});
   }
+  applyReferrals();
   tx.update(match.ref, {reward, finalizedAt: FieldValue.serverTimestamp()});
   return reward;
 }

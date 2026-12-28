@@ -18,6 +18,11 @@ test('only the server can award coins or modify an authoritative result', async 
     });
     const db = env.authenticatedContext(user,{firebase:{sign_in_provider:'google.com'}}).firestore();
     await assertSucceeds(getDoc(doc(db,'onlineMatches',match)));
+    for (const path of ['referrals', 'referralCodes', 'referralAccounts', 'referralStats', 'referralReview', 'referralConfig']) {
+      const ref = doc(db, path, user);
+      await assertFails(getDoc(ref));
+      await assertFails(setDoc(ref, {status:'approved', amount:50, uid:user}));
+    }
     const ranked = doc(db,'leaderboards','all','players',user);
     await assertSucceeds(getDoc(ranked));
     await assertFails(updateDoc(ranked,{wins:increment(1)}));

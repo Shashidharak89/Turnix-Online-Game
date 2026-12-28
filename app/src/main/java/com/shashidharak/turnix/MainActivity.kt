@@ -47,6 +47,7 @@ class MainActivity : ComponentActivity() {
         }
         val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
         FirebaseAuth.getInstance().signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+        vm.offerReferralOnboarding()
     }
 
     private suspend fun googleLogout() {

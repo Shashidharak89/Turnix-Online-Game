@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.verifiedResult = verifiedResult;
 exports.settleReward = settleReward;
+const referrals_js_1 = require("./referrals.js");
 const firestore_1 = require("firebase-admin/firestore");
 const leaderboard_js_1 = require("./leaderboard.js");
 const https_1 = require("firebase-functions/v2/https");
@@ -25,6 +26,7 @@ async function settleReward(tx, match, uid, moves, layouts, completedAt = Date.n
     if (previous)
         return previous;
     const reward = { winnerUid: winner, amount: winner === null ? 0 : 10 };
+    const applyReferrals = await (0, referrals_js_1.planReferralProgress)(tx, match.ref.firestore, match.get('playerIds'), completedAt);
     if (winner !== null) {
         const wallet = match.ref.firestore.doc(`users/${winner}`);
         const ledger = wallet.collection('coinTransactions').doc(`online-${match.id}`);
@@ -39,6 +41,7 @@ async function settleReward(tx, match, uid, moves, layouts, completedAt = Date.n
         });
         tx.update(wallet, { coins: firestore_1.FieldValue.increment(reward.amount), verifiedOnlineWins: firestore_1.FieldValue.increment(1) });
     }
+    applyReferrals();
     tx.update(match.ref, { reward, finalizedAt: firestore_1.FieldValue.serverTimestamp() });
     return reward;
 }

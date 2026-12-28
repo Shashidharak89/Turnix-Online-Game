@@ -11,8 +11,8 @@ setGlobalOptions({region:'us-central1', minInstances:0, maxInstances:5, memory:'
 const db=getFirestore();
 const rtdb=getDatabase();
 const requireUser=(uid:string|undefined, app?:unknown)=>{if(!uid) throw new HttpsError('unauthenticated','Sign in required'); if(!app) throw new HttpsError('failed-precondition','App Check required'); return uid;};
-const rate=async(uid:string,key:string,limit=12)=>{const ref=db.doc(`rateLimits/${uid}_${key}`); await db.runTransaction(async tx=>{const s=await tx.get(ref);const now=Date.now();const d=s.data();if(d&&now-d.startedAt<60000&&d.count>=limit) throw new HttpsError('resource-exhausted','Try again later');tx.set(ref,{startedAt:d&&now-d.startedAt<60000?d.startedAt:now,count:d&&now-d.startedAt<60000?d.count+1:1});});};
-export const attachReferral=onCall({enforceAppCheck:true},async req=>{const uid=requireUser(req.auth?.uid,req.app);const code=String(req.data?.code??'').trim().toUpperCase();if(!/^[A-Z0-9]{8}$/.test(code))throw new HttpsError('invalid-argument','Invalid referral code');await rate(uid,'referral',5);const codeSnap=await db.doc(`referralCodes/${code}`).get();if(!codeSnap.exists)throw new HttpsError('not-found','Referral code not found');const referrer=codeSnap.get('uid');if(referrer===uid)throw new HttpsError('failed-precondition','You cannot refer yourself');await db.runTransaction(async tx=>{const ref=db.doc(`referrals/${uid}`);const old=await tx.get(ref);if(old.exists)throw new HttpsError('already-exists','Referral attribution is already set');tx.create(ref,{referredUid:uid,referrerUid:referrer,status:'pending',qualifyingWins:0,createdAt:FieldValue.serverTimestamp()});});return {attached:true};});
+export {getReferralCode, attachReferral, administerReferral, getReferralHistory} from './referrals.js';
+
 const sessions = db.collection('onlineSessions');
 const matches = db.collection('onlineMatches');
 const fleets = db.collection('onlineFleets');

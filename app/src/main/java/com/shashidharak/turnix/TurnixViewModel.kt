@@ -20,7 +20,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
-enum class Page { Leaderboard, Login, Loading, Home, GameSelection, Queue, Online, Practice, Coins, History, Profile, Settings, Privacy, About, Checkin, Streak, Missions, Season, Medals, Calendar, MissionReward }
+enum class Page { Referrals, Leaderboard, Login, Loading, Home, GameSelection, Queue, Online, Practice, Coins, History, Profile, Settings, Privacy, About, Checkin, Streak, Missions, Season, Medals, Calendar, MissionReward }
 
 class TurnixViewModel(app: Application): AndroidViewModel(app) {
     private val auth = FirebaseAuth.getInstance()
@@ -190,6 +190,41 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
                     }
                 }
             }
+    }
+
+    var referralOnboarding by mutableStateOf(false); private set
+    var referralBusy by mutableStateOf(false); private set
+    var referralMessage by mutableStateOf<String?>(null); private set
+
+    fun offerReferralOnboarding() {
+        val account = auth.currentUser ?: return
+        val created = account.metadata?.creationTimestamp ?: return
+        if (System.currentTimeMillis() - created in 0L until 86_400_000L &&
+            !prefs.getBoolean("referral_onboarding_${account.uid}", false)) {
+            referralMessage = null
+            referralOnboarding = true
+        }
+    }
+
+    fun dismissReferralOnboarding() {
+        auth.currentUser?.uid?.let { prefs.edit().putBoolean("referral_onboarding_$it", true).apply() }
+        referralOnboarding = false
+    }
+
+    fun applyReferral(code: String) {
+        if (referralBusy) return
+        val account = auth.currentUser?.uid ?: return
+        referralBusy = true
+        referralMessage = null
+        viewModelScope.launch {
+            try {
+                referralCall("attachReferral", mapOf("code" to code))
+                if (auth.currentUser?.uid == account) dismissReferralOnboarding()
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) {
+                if (auth.currentUser?.uid == account) referralMessage = referralError(error)
+            } finally { referralBusy = false }
+        }
     }
 
     fun retryAccount(){initAccount(auth.currentUser?.uid)}
