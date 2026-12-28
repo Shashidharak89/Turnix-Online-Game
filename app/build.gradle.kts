@@ -4,6 +4,20 @@ plugins {
     id("com.google.gms.google-services")
 }
 
+val releaseStoreFile = providers.gradleProperty("turnixReleaseStoreFile").orNull
+    ?: System.getenv("TURNIX_RELEASE_STORE_FILE")
+val releaseStorePassword = providers.gradleProperty("turnixReleaseStorePassword").orNull
+    ?: System.getenv("TURNIX_RELEASE_STORE_PASSWORD")
+val releaseKeyAlias = providers.gradleProperty("turnixReleaseKeyAlias").orNull
+    ?: System.getenv("TURNIX_RELEASE_KEY_ALIAS")
+val releaseKeyPassword = providers.gradleProperty("turnixReleaseKeyPassword").orNull
+    ?: System.getenv("TURNIX_RELEASE_KEY_PASSWORD")
+val releaseSigningValues = listOf(releaseStoreFile, releaseStorePassword, releaseKeyAlias, releaseKeyPassword)
+val hasReleaseSigning = releaseSigningValues.all { it != null }
+if (releaseSigningValues.any { it != null } && !hasReleaseSigning) {
+    throw GradleException("Configure all four Turnix release signing properties, or leave all unset for unsigned local artifacts.")
+}
+
 android {
     namespace = "com.shashidharak.turnix"
     compileSdk = 37
@@ -18,14 +32,35 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("turnixRelease") {
+                storeFile = file(releaseStoreFile!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("turnixRelease")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
         }
+    }
+
+    bundle {
+        abi { enableSplit = true }
+        density { enableSplit = true }
+        language { enableSplit = true }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
@@ -57,7 +92,6 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
-    implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)

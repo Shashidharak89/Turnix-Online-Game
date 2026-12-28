@@ -1,5 +1,20 @@
 # Turnix
 
+## Release build and signing
+
+Release builds enable R8 full-mode optimization and resource shrinking. Play App Bundles split ABI, language and density resources for each device. The Firebase App Check debug provider and Compose tooling are debug-only.
+
+The release signing key is kept outside this repository. To sign release APKs and AABs, configure these properties in the local Gradle user properties file or CI secret properties (never commit the values):
+
+```properties
+turnixReleaseStoreFile=/absolute/path/to/turnix-release.jks
+turnixReleaseStorePassword=...
+turnixReleaseKeyAlias=...
+turnixReleaseKeyPassword=...
+```
+
+The equivalent environment variables are `TURNIX_RELEASE_STORE_FILE`, `TURNIX_RELEASE_STORE_PASSWORD`, `TURNIX_RELEASE_KEY_ALIAS` and `TURNIX_RELEASE_KEY_PASSWORD`. With all four configured, `assembleRelease` and `bundleRelease` use the existing key; with none configured, local release artifacts are unsigned. A partial configuration fails the build.
+
 Turnix is a Kotlin and Jetpack Compose Android game for Firebase Spark. Google Authentication, Cloud Firestore and App Check support six games in online and local computer modes. Realtime Database is locked. The application ID is `com.shashidharak.turnix`.
 
 ## Build and verify
