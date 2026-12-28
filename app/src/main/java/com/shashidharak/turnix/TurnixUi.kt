@@ -407,7 +407,7 @@ private fun GameSelection(game: GameKind, busy: Boolean, online: () -> Unit, pra
         }
     }
     if (game != GameKind.TicTacToe) Info("How to play", game.instructions)
-    Mode("X", "Play online", if (game.online) "Real opponents · +10 coins" else "Online play is unavailable", Mint, game.online && !busy, online)
+    Mode("X", "Play online", if (game.online) "Real opponents" else "Online play is unavailable", Mint, game.online && !busy, online)
     Mode("O", "Play computer", "Practice · Medium difficulty", Violet, !busy, practice)
 }
 
@@ -500,10 +500,9 @@ private fun Online(vm: TurnixViewModel, confirm: () -> Unit) {
             else -> "Match ended"
         }
         Result(if (battle.cached) "Reconnecting…" else title, battle.board, battle.line,
-            won && !battle.cached, !battle.cached && !vm.busy, { vm.findMatch() },
+            false, !battle.cached && !vm.busy, { vm.findMatch() },
             { vm.go(Page.Home) }, if (battle.cached) "Waiting for the server to confirm the result." else null,
-            eventKey = if (won && !battle.cached) "ttt_win_${battle.id}" else null,
-            rewardKey = if (won && !battle.cached) "ttt_coin_${battle.id}" else null)
+            eventKey = if (won && !battle.cached) "ttt_win_${battle.id}" else null)
         return
     }
 

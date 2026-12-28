@@ -25,7 +25,7 @@ enum class Page { Login, Loading, Home, GameSelection, Queue, Online, Practice, 
 class TurnixViewModel(app: Application): AndroidViewModel(app) {
     private val auth = FirebaseAuth.getInstance()
     private val db = FirebaseFirestore.getInstance()
-    private val repository = TurnixRepository(db, ::estimatedServerTime)
+    private val repository = TurnixRepository(db)
     private val progression = ProgressionRepository(db)
     var selectedGame by mutableStateOf(GameKind.TicTacToe); private set
     var arenaPractice by mutableStateOf(Arena.initial(GameKind.NumberDuel)); private set
@@ -43,7 +43,6 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     var missionScope by mutableStateOf(MissionScope.Daily); private set
     var missionBoard by mutableStateOf<MissionBoard?>(null); private set
     var missionReward by mutableStateOf<Mission?>(null); private set
-    var battleClaimed by mutableStateOf(false); private set
     private var checkinJob: Job? = null
     private var progressionJob: Job? = null
     private var lastClockDeviceDay: java.time.LocalDate? = null
@@ -77,6 +76,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     var uid by mutableStateOf<String?>(null); private set
     private var profileListener: ListenerRegistration? = null
     private var sessionListener: ListenerRegistration? = null
+    private var acceptedMatchVersion = -1L
     private var matchListener: ListenerRegistration? = null
     private var historyListener: ListenerRegistration? = null
     private var matchId: String? = null
@@ -105,7 +105,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         stopListeners(); uid=user; busy=false
         checkin=Checkin(); checkinBusy=false; checkinError=false; progressionBusy=false; progressionError=false
         lastClockDeviceDay=null; lastClockTime=0; seasons=emptyList(); missionBoard=null; missionReward=null
-        streakDays=emptySet(); battleClaimed=false; currentSeason=null; selectedGame=GameKind.TicTacToe
+        streakDays=emptySet(); currentSeason=null; selectedGame=GameKind.TicTacToe
         profile=Profile(); history=emptyList(); historyLoading=false; match=null; waitingUntil=null; message=null
         accountError=false; historyError=false; matchError=false; profileCached=false
         page=if(user==null) Page.Login else Page.Loading
@@ -160,7 +160,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     }
 
     private fun watchSession(user: String, gen: Int) {
-        sessionListener = db.collection("sessions").document(user)
+        sessionListener = db.collection("onlineSessions").document(user)
             .addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
                 if (gen != generation) return@addSnapshotListener
                 if (error != null) {
@@ -176,8 +176,8 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
                     "waiting" -> if (page == Page.Home || page == Page.Queue) {
                         viewModelScope.launch {
                             try {
-                                val game = GameKind.fromId(snap.getString("gameId"))
-                                val expiry = repository.searchExpiry(user, game)
+                                val game = GameKind.fromId(snap.getString("game"))
+                                val expiry = snap.getLong("expiresAt")
                                 if (gen == generation && expiry != null &&
                                     expiry > estimatedServerTime() && page == Page.Home && !busy) startWaiting(expiry, game)
                             } catch (e: CancellationException) { throw e }
@@ -314,7 +314,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     }
 
     fun findMatch(game: GameKind = selectedGame) = action { user ->
-        when (val result = repository.join(user, game)) {
+        when (val result = repository.join(game)) {
             is SearchResult.Matched -> watchMatch(result.id)
             is SearchResult.Waiting -> if (page != Page.Online || match?.status?.let { it != "active" } == true) {
                 startWaiting(result.expiresAt, result.game)
@@ -324,7 +324,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     }
 
     fun cancelSearch() = action { user ->
-        when (val result = repository.cancel(user)) {
+        when (val result = repository.cancel()) {
             is SearchResult.Matched -> watchMatch(result.id)
             else -> { waitingUntil=null; page=Page.Home }
         }
@@ -337,61 +337,71 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         watchMatch(id)
     }
 
-    @Suppress("UNCHECKED_CAST")
-    private fun watchMatch(id:String){
-        if(matchId==id && matchListener!=null)return
-        botJob?.cancel(); historyListener?.remove();historyListener=null
-        matchListener?.remove();matchId=id;match=null;page=Page.Online;waitingUntil=null;matchError=false
-        battleClaimed=false
-        onlineFleetCells=emptySet()
-        fleetPractice=FleetPractice()
-        matchListener=db.collection("matches").document(id).addSnapshotListener(MetadataChanges.INCLUDE) { snap,e ->
-            if(matchId!=id)return@addSnapshotListener
-            if (snap?.metadata?.hasPendingWrites() == true) return@addSnapshotListener
-            if (snap?.metadata?.isFromCache == true && match == null) return@addSnapshotListener
-            if(e!=null||snap?.exists()!=true){
-                matchError=true;match=null
-                message="Match unavailable. Reconnect or return home."
-                return@addSnapshotListener
-            }
-            matchError=false
-            val game = GameKind.fromId(snap.getString("gameId"))
-            val board = if (game == GameKind.TicTacToe) TurnixRepository.readBoard(snap.get("board")) else emptyList()
-            if (game == GameKind.TicTacToe && board.size != 9) return@addSnapshotListener
-            val fleet = if (game == GameKind.Battleship) TurnixRepository.readFleet(snap) else null
-            val arena = if (game == GameKind.TicTacToe || fleet != null) null else TurnixRepository.readArena(snap)
-            val deadline = if (fleet?.phase == "setup")
-                snap.getTimestamp("setupAt")?.toDate()?.time?.plus(60_000)
-                else snap.getTimestamp("updatedAt")?.toDate()?.time?.plus(10_000)
-            val user = uid
-            if (fleet != null && user != null && onlineFleetCells.isEmpty()
-                && fleet.ready.getOrNull(if (user == snap.getString("xUid")) 0 else 1) == true) {
+    private fun watchMatch(id: String) {
+        if (matchId == id && matchListener != null) return
+        botJob?.cancel()
+        historyListener?.remove()
+        historyListener = null
+        val sameMatch = matchId == id
+        matchListener?.remove()
+        matchId = id
+        if (!sameMatch) {
+            acceptedMatchVersion = -1L
+            match = null
+            onlineFleetCells = emptySet()
+            fleetPractice = FleetPractice()
+        }
+        page = Page.Online
+        waitingUntil = null
+        matchError = false
+
+        fun accept(data: Map<*, *>, cached: Boolean) {
+            if (matchId != id) return
+            val incoming = (data["version"] as? Number)?.toLong() ?: return
+            if (incoming < acceptedMatchVersion || incoming == acceptedMatchVersion && match?.cached == cached) return
+            val battle = readOnlineBattle(id, data, cached) ?: return
+            acceptedMatchVersion = incoming
+            matchError = false
+            match = battle
+            selectedGame = battle.game
+            val user = uid ?: return
+            val side = if (user == battle.xUid) 0 else 1
+            if (battle.fleet?.ready?.getOrNull(side) == true && onlineFleetCells.isEmpty()) {
                 viewModelScope.launch {
                     try {
-                        val cells = repository.fleetCells(id,user)
+                        val cells = repository.fleetCells(id, user)
                         if (matchId == id && uid == user) onlineFleetCells = cells
                     } catch (error: CancellationException) { throw error }
-                    catch (_: Exception) { /* The shared board can still be played. */ }
+                    catch (_: Exception) { /* A later snapshot or manual reconnect retries. */ }
                 }
             }
-            selectedGame = game
-            val revision = snap.getLong("revision") ?: 0
-            val winner = snap.getString("winnerUid")
-            val lastActor = snap.getString(if (revision % 2 == 1L) "xUid" else "oUid")
-            if (user != null && winner == user && game != GameKind.TicTacToe &&
-                (game == GameKind.Battleship || lastActor != user) && !snap.metadata.isFromCache) {
-                viewModelScope.launch {
-                    try {
-                        val paid = repository.battleClaimed(user,id)
-                        if (matchId == id && uid == user && paid) battleClaimed = true
-                    } catch (error: CancellationException) { throw error }
-                    catch (_: Exception) { /* Claim is safe to retry. */ }
+        }
+
+        val firestore = db.collection("onlineMatches").document(id)
+            .addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
+                if (matchId != id) return@addSnapshotListener
+                if (error != null) {
+                    matchError = true
+                    match = match?.copy(cached = true)
+                    message = "Match unavailable. Reconnect to continue."
+                } else if (snap != null && (match == null || !snap.metadata.isFromCache)) {
+                    snap.data?.let { accept(it, snap.metadata.isFromCache) }
                 }
             }
-            match=Battle(id,board,snap.getString("xUid")?:"",snap.getString("oUid")?:"",
-                (snap.get("names") as? Map<String,String>).orEmpty(),snap.getString("turnUid"),snap.getString("status")?:"active",
-                snap.getString("winnerUid"),if (arena == null) TicTacToe.winningLine(board) else arena.line,
-                (snap.getLong("revision")?:0).toInt(),deadline,snap.metadata.isFromCache, game, arena, fleet)
+        val live = com.google.firebase.database.FirebaseDatabase.getInstance()
+            .getReference("authoritativeMatches").child(id)
+        val listener = object : com.google.firebase.database.ValueEventListener {
+            override fun onDataChange(snapshot: com.google.firebase.database.DataSnapshot) {
+                (snapshot.value as? Map<*, *>)?.let { accept(it, false) }
+            }
+            override fun onCancelled(error: com.google.firebase.database.DatabaseError) {
+                // Firestore remains subscribed if the mirror cannot be read.
+            }
+        }
+        live.addValueEventListener(listener)
+        matchListener = ListenerRegistration {
+            firestore.remove()
+            live.removeEventListener(listener)
         }
     }
     fun move(index:Int){
@@ -467,21 +477,13 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
 
     fun confirmOnlineFleet() {
         val state = match ?: return
-        action { user -> repository.placeFleet(state.id,user,fleetPractice.fleet) }
+        action { user -> repository.placeFleet(state.id,fleetPractice.fleet) }
     }
 
     fun shootOnlineFleet(cell: Int) {
         val state = match ?: return
         if (state.cached || state.status != "active" || state.turnUid != uid) return
         action { repository.move(state.id, cell, state.revision) }
-    }
-
-    fun claimBattle() {
-        val current = match ?: return
-        action { user ->
-            repository.claimBattle(user,current.id,current.game)
-            battleClaimed = true
-        }
     }
 
     fun onForeground(force: Boolean = false) {

@@ -101,25 +101,17 @@ internal fun ArenaOnline(vm: TurnixViewModel, leave: () -> Unit) {
     val seconds = secondsUntil(battle.deadlineMs, vm::estimatedServerTime)
     if (battle.status != "active") {
         val won = battle.winnerUid == vm.uid
-        val deferred = won && side != (if (state.ply % 2 == 1) 1 else 2)
         EndSummary(
             if (battle.cached) "Reconnecting…" else resultTitle(battle.status, won),
             won && !battle.cached,
             when {
                 battle.cached -> "Waiting for the server to confirm the result."
-                deferred && !vm.battleClaimed -> "Verified victory · reward ready to claim"
-                won -> "+10 coins"
                 else -> "No coins awarded"
             },
             eventKey = if (won && !battle.cached) "arena_win_${battle.id}" else null,
-            showRewardCoin = won && !battle.cached && (!deferred || vm.battleClaimed),
-            rewardKey = if (won && !battle.cached && (!deferred || vm.battleClaimed)) "arena_coin_${battle.id}" else null
         )
         ArenaContent(battle.game, state, side, false, false, boardKey = "online_${battle.id}") {}
-        if (deferred && !vm.battleClaimed && !battle.cached) {
-            Action("Claim +10 coins", vm::claimBattle, !vm.busy)
-        }
-        Action("Play again", { vm.findMatch(battle.game) }, !battle.cached && !vm.busy && (!deferred || vm.battleClaimed))
+        Action("Play again", { vm.findMatch(battle.game) }, !battle.cached && !vm.busy)
         Action("Back to home", { vm.go(Page.Home) }, !vm.busy, ButtonKind.Secondary)
         return
     }
@@ -746,15 +738,11 @@ internal fun OnlineFleet(vm: TurnixViewModel, leave: () -> Unit) {
         val win = battle.winnerUid == vm.uid && battle.status == "won" && !battle.cached
         EndSummary(if (battle.cached) "Reconnecting…" else resultTitle(battle.status,win),win,when {
             battle.cached -> "Waiting for the server"
-            win && !vm.battleClaimed -> "Verified victory · reward ready to claim"
-            win -> "+10 coins"
             else -> "No coins awarded"
         },
             eventKey = if (win) "fleet_win_${battle.id}" else null,
-            showRewardCoin = win && vm.battleClaimed,
-            rewardKey = if (win && vm.battleClaimed) "fleet_coin_${battle.id}" else null)
-        if (win && !vm.battleClaimed) Action("Claim +10 coins", vm::claimBattle, !vm.busy)
-        Action("Play again", { vm.findMatch(GameKind.Battleship) }, !vm.busy && !battle.cached && (!win || vm.battleClaimed))
+            showRewardCoin = false)
+        Action("Play again", { vm.findMatch(GameKind.Battleship) }, !vm.busy && !battle.cached)
         Action("Back to home", { vm.go(Page.Home) }, !vm.busy, ButtonKind.Secondary)
         return
     }

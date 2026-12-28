@@ -175,18 +175,10 @@ service cloud.firestore {
       allow update: if owner(uid) && (
         (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl'])
           && identity(request.resource.data))
-        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['coins', 'lastRewardMatchId'])
-          && request.resource.data.coins is int && request.resource.data.coins == resource.data.coins + 10
-          && rewardAllowed(uid, request.resource.data.lastRewardMatchId)
-          && !exists(ledgerPath(uid, request.resource.data.lastRewardMatchId))
-          && existsAfter(ledgerPath(uid, request.resource.data.lastRewardMatchId)))
         || validCheckin(uid, resource.data, request.resource.data));
       match /coinTransactions/{id} {
         allow get, list: if owner(uid);
-        allow create: if owner(uid) && (checkinLedger(uid,id,request.resource.data)
-          || (rewardEvent(id, request.resource.data) && rewardAllowed(uid, id)
-            && getAfter(userPath(uid)).data.coins == get(userPath(uid)).data.coins + 10
-            && getAfter(userPath(uid)).data.lastRewardMatchId == id));
+        allow create: if owner(uid) && checkinLedger(uid,id,request.resource.data);
       }
       match /clock/{id} {
         allow get: if owner(uid) && id == 'now';
@@ -619,19 +611,21 @@ service cloud.firestore {
         && a.phase == 'setup' && !a.ready[side] && b.ready[side] && b.updatedAt == request.time
         && d == {'cells':d.cells} && validFleet(d.cells);
     }
+    match /onlineSessions/{uid} {
+      allow get: if owner(uid);
+    }
+    match /onlineMatches/{id} {
+      allow get: if google() && request.auth.uid in resource.data.playerIds;
+    }
+    match /onlineFleets/{id}/players/{uid} {
+      allow get: if owner(uid)
+        && uid in get(/databases/$(database)/documents/onlineMatches/$(id)).data.playerIds;
+    }
     match /matches/{id} {
       allow get: if google() && (request.auth.uid in resource.data.playerIds
         || (!exists(matchPath(id)) && get(sessionPath(request.auth.uid)).data.matchId == id));
-      allow create: if google() && newMatch(id, request.resource.data);
-      allow update: if google() && request.auth.uid in resource.data.playerIds
-        && resource.data.status == 'active' && request.resource.data.updatedAt == request.time
-        && request.resource.data.revision == resource.data.revision + 1
-        && (validExit(resource.data, request.resource.data) || (gameOf(resource.data) == 'ticTacToe' ? validMove(id, resource.data, request.resource.data)
-           : gameOf(resource.data) == 'mini_battleship' ? validFleetUpdate(id, resource.data, request.resource.data)
-          : validArena(id, resource.data, request.resource.data)));
       match /placements/{uid} {
         allow get: if owner(uid) && uid in get(matchPath(id)).data.playerIds;
-        allow create: if owner(uid) && newPlacement(id,uid,request.resource.data);
       }
     }
   }
