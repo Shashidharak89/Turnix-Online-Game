@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.verifiedResult = verifiedResult;
 exports.settleReward = settleReward;
+const progression_js_1 = require("./progression.js");
 const referrals_js_1 = require("./referrals.js");
 const firestore_1 = require("firebase-admin/firestore");
 const leaderboard_js_1 = require("./leaderboard.js");
@@ -34,6 +35,7 @@ async function settleReward(tx, match, uid, moves, layouts, completedAt = Date.n
         if (!profile.exists)
             throw new https_1.HttpsError('failed-precondition', 'Winner wallet unavailable');
         await (0, leaderboard_js_1.recordLeaderboardWin)(tx, match.ref.firestore, match.get('playerIds'), winner, profile, completedAt);
+        (0, progression_js_1.recordMissionEvent)(tx, wallet, completedAt, match.get("game"));
         tx.create(ledger, {
             type: 'online_win', amount: reward.amount, matchId: match.id,
             gameId: match.get('game') === 'ticTacToe' ? 'tic_tac_toe' : match.get('game'),

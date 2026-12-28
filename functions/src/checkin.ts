@@ -1,7 +1,9 @@
 import {FieldValue, getFirestore, type Firestore} from 'firebase-admin/firestore';
 import {HttpsError, onCall, type CallableRequest} from 'firebase-functions/v2/https';
 
-export const checkInDay = (now: number) => Math.floor((now + 330 * 60_000) / 86_400_000);
+import {checkInDay} from "./calendar.js";
+import {recordMissionEvent} from "./progression.js";
+export {checkInDay};
 
 export function nextStreak(lastDay: number, streak: number, longest: number, today: number) {
   const current = lastDay === today ? Math.max(1, streak) : lastDay === today - 1 ? streak + 1 : 1;
@@ -46,6 +48,7 @@ export async function processCheckIn(db: Firestore, uid: string, claim: boolean,
         longestLoginStreak: login.longest, lastEligibleLoginAt: FieldValue.serverTimestamp()});
     }
     if (awarded) {
+      recordMissionEvent(tx, profile, now);
       tx.create(ledger, {type:'daily_checkin', day:today, cycle:reward.cycle,
         amount:reward.amount, createdAt:FieldValue.serverTimestamp()});
       Object.assign(updates, {lastCheckinDay:today, lastCheckinAt:FieldValue.serverTimestamp(),

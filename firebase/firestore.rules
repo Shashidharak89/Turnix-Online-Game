@@ -85,63 +85,6 @@ service cloud.firestore {
         : day - ist(t).day() + 1;
     }
     function windowId(t, scope) { return scope + '-' + string(windowStart(t, scope)); }
-    function progressPath(uid,period) {
-      return /databases/$(database)/documents/users/$(uid)/missionProgress/$(period);
-    }
-    function receiptPath(uid,period,event) {
-      return /databases/$(database)/documents/users/$(uid)/missionProgress/$(period)/applied/$(event);
-    }
-    function seasonPath(uid,season) {
-      return /databases/$(database)/documents/users/$(uid)/seasons/$(season);
-    }
-    function claimPath(uid,claim) {
-      return /databases/$(database)/documents/users/$(uid)/missionClaims/$(claim);
-    }
-    function winCount(w) { return w[0]+w[1]+w[2]+w[3]+w[4]+w[5]; }
-    function gameIndex(game) { return game == 'tic_tac_toe' ? 0 : game == 'connect_four' ? 1 : game == 'hero_duel' ? 2
-        : game == 'number_duel' ? 3 : game == 'dots_and_boxes' ? 4 : game == 'mini_battleship' ? 5 : -1; }
-    function progressEvent(uid,period,d) {
-      let p = progressPath(uid,period);
-      let previous = exists(p) ? get(p).data : {'wins':[0,0,0,0,0,0],'days':0};
-      let e = get(ledgerPath(uid,d.event)).data;
-      let receipt = receiptPath(uid,period,d.event);
-      let g = e.type == 'online_win' ? gameIndex(e.get('gameId','tic_tac_toe')) : -1;
-      let w = previous.wins;
-      return d.scope in ['d','w','m'] && period == windowId(request.time,d.scope)
-        && e.createdAt <= request.time && windowId(e.createdAt,d.scope) == period
-        && !exists(receipt) && existsAfter(receipt)
-        && d == {'scope':d.scope,'event':d.event,'days':previous.days+(e.type == 'daily_checkin' ? 1 : 0),
-          'wins':[w[0]+(g==0?1:0),w[1]+(g==1?1:0),w[2]+(g==2?1:0),w[3]+(g==3?1:0),w[4]+(g==4?1:0),w[5]+(g==5?1:0)]};
-    }
-    function missionComplete(scope, n, p) {
-      let distinct = p.wins.removeAll([0]).size();
-      return scope == 'd' ? (n == 0 ? p.days >= 1 : n == 1 ? winCount(p.wins) >= 3 : p.wins[1] >= 1)
-        : scope == 'w' ? (n == 0 ? winCount(p.wins) >= 10 : n == 1 ? p.days >= 5 : distinct >= 3)
-        : (n == 0 ? winCount(p.wins) >= 30 : n == 1 ? p.days >= 20 : distinct >= 5);
-    }
-    function missionXp(scope,n) {
-      return scope == 'd' ? [20,60,30][n] : scope == 'w' ? [180,120,150][n] : [500,400,300][n];
-    }
-    function validClaim(uid,id,d) {
-      let season = seasonId(request.time);
-      let path = seasonPath(uid,season);
-      let before = exists(path) ? get(path).data.xp : 0;
-      let after = getAfter(path).data;
-      let period = windowId(request.time,d.scope);
-      let progress = get(progressPath(uid,period)).data;
-      return d.scope in ['d','w','m'] && d.n is int && d.n >= 0 && d.n <= 2
-        && id == period + '-' + string(d.n) && missionComplete(d.scope,d.n,progress)
-        && d == {'scope':d.scope,'n':d.n,'season':season,'xp':missionXp(d.scope,d.n),'createdAt':request.time}
-        && after.lastClaim == id && after.xp == before+d.xp;
-    }
-    function validSeason(uid,season,d) {
-      let claim = claimPath(uid,d.lastClaim);
-      let record = getAfter(claim).data;
-      let before = exists(seasonPath(uid,season)) ? get(seasonPath(uid,season)).data.xp : 0;
-      return season == seasonId(request.time) && !exists(claim) && record.season == season
-        && record.createdAt == request.time && d == {'xp':before+record.xp,'lastClaim':d.lastClaim};
-    }
-
     match /users/{uid} {
       allow get: if owner(uid);
       allow create: if owner(uid) && request.resource.data.keys().hasOnly(
@@ -161,21 +104,15 @@ service cloud.firestore {
       }
       match /missionProgress/{period} {
         allow get: if owner(uid);
-        allow create, update: if owner(uid) && progressEvent(uid,period,request.resource.data);
         match /applied/{event} {
           allow get: if owner(uid);
-          allow create: if owner(uid) && request.resource.data == {'at':request.time}
-            && getAfter(progressPath(uid,period)).data.event == event
-            && (!exists(progressPath(uid,period)) || get(progressPath(uid,period)).data.event != event);
         }
       }
       match /missionClaims/{id} {
         allow get, list: if owner(uid);
-        allow create: if owner(uid) && validClaim(uid,id,request.resource.data);
       }
       match /seasons/{id} {
         allow get, list: if owner(uid);
-        allow create, update: if owner(uid) && validSeason(uid,id,request.resource.data);
       }
     }
 

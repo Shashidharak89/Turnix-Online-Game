@@ -23,6 +23,9 @@ test('only the server can award coins or modify an authoritative result', async 
       await assertFails(getDoc(ref));
       await assertFails(setDoc(ref, {status:'approved', amount:50, uid:user}));
     }
+    for (const path of ['seasons/2026-Q1','missionClaims/d-1-0','missionProgress/d-1','progression/archive','medals/2026-Q1']) {
+      await assertFails(setDoc(doc(db,`users/${user}/${path}`), {xp:10000, medal:'Legend'}));
+    }
     const ranked = doc(db,'leaderboards','all','players',user);
     await assertSucceeds(getDoc(ranked));
     await assertFails(updateDoc(ranked,{wins:increment(1)}));

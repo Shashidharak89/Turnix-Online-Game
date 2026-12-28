@@ -1,3 +1,4 @@
+import {recordMissionEvent} from "./progression.js";
 import {planReferralProgress} from './referrals.js';
 import {FieldValue, type DocumentSnapshot, type Transaction} from 'firebase-admin/firestore';
 import {recordLeaderboardWin} from './leaderboard.js';
@@ -30,6 +31,7 @@ export async function settleReward(
     const profile = await tx.get(wallet);
     if (!profile.exists) throw new HttpsError('failed-precondition', 'Winner wallet unavailable');
     await recordLeaderboardWin(tx, match.ref.firestore, match.get('playerIds'), winner, profile, completedAt);
+    recordMissionEvent(tx, wallet, completedAt, match.get("game"));
     tx.create(ledger, {
       type: 'online_win', amount: reward.amount, matchId: match.id,
       gameId: match.get('game') === 'ticTacToe' ? 'tic_tac_toe' : match.get('game'),

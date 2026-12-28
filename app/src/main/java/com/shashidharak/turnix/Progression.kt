@@ -1,6 +1,5 @@
 package com.shashidharak.turnix
 
-import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -13,7 +12,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
-import java.util.Date
 
 object TurnixCalendar {
     val ist: ZoneOffset = ZoneOffset.ofHoursMinutes(5, 30)
@@ -23,12 +21,11 @@ object TurnixCalendar {
     fun season(date: LocalDate) = "${date.year}-Q${quarter(date)}"
     fun seasonStart(date: LocalDate): LocalDate = LocalDate.of(date.year, (quarter(date) - 1) * 3 + 1, 1)
     fun window(date: LocalDate, scope: MissionScope): MissionWindow {
-        val quarter = seasonStart(date)
         val monday = date.minusDays((date.dayOfWeek.value - 1).toLong())
         val month = date.withDayOfMonth(1)
         return when (scope) {
             MissionScope.Daily -> MissionWindow(scope, date, date.plusDays(1))
-            MissionScope.Weekly -> MissionWindow(scope, maxOf(monday, quarter), minOf(monday.plusDays(7), quarter.plusMonths(3)))
+            MissionScope.Weekly -> MissionWindow(scope, monday, monday.plusDays(7))
             MissionScope.Monthly -> MissionWindow(scope, month, month.plusMonths(1))
         }
     }
@@ -50,7 +47,8 @@ data class Checkin(val day: Long = -1, val streak: Int = 0, val longest: Int = 0
             s.getLong("currentStreak")?.toInt() ?: 0, s.getLong("longestStreak")?.toInt() ?: 0)
     }
 }
-data class SeasonXp(val id: String, val xp: Int)
+data class SeasonXp(val id: String, val xp: Int, val archivedMedal: String? = null)
+data class MissionGrant(val awarded: Boolean, val season: SeasonXp?, val rankUp: Boolean, val claimId: String?)
 enum class Medal(val title: String, val threshold: Int, val art: Int) {
     Bronze("Bronze",0,R.drawable.turnix_medal_bronze), Silver("Silver",500,R.drawable.turnix_medal_silver),
     Gold("Gold",1500,R.drawable.turnix_medal_gold), Platinum("Platinum",3000,R.drawable.turnix_medal_platinum),
@@ -62,7 +60,9 @@ data class MissionBoard(val window: MissionWindow, val missions: List<Mission>, 
 
 class ProgressionRepository(private val db: FirebaseFirestore) {
     private fun user(uid: String) = db.collection("users").document(uid)
-    private val cursors = mutableMapOf<String, DocumentSnapshot>()
+    private val archived = mutableMapOf<String, String>()
+    private val functions by lazy { com.google.firebase.functions.FirebaseFunctions.getInstance("us-central1") }
+
     private val stamp get() = FieldValue.serverTimestamp()
     suspend fun serverNow(uid: String): Long = withTimeoutOrNull(12_000) {
         val clock = user(uid).collection("clock").document("now")
@@ -89,51 +89,41 @@ class ProgressionRepository(private val db: FirebaseFirestore) {
 
     suspend fun currentSeason(uid: String, date: LocalDate): SeasonXp {
         val id = TurnixCalendar.season(date)
-        val snapshot = user(uid).collection("seasons").document(id).get(Source.SERVER).await()
+        val snapshot = user(uid).collection("seasons").document(id).get(Source.DEFAULT).await()
         return SeasonXp(id,snapshot.getLong("xp")?.toInt() ?: 0)
     }
 
-    suspend fun seasons(uid: String): List<SeasonXp> =
-        user(uid).collection("seasons").get(Source.SERVER).await().documents.map {
-            SeasonXp(it.id, it.getLong("xp")?.toInt() ?: 0)
+    suspend fun seasons(uid: String, today: LocalDate): List<SeasonXp> {
+        val id = TurnixCalendar.season(today)
+        if (archived[uid] != id) {
+            functions.getHttpsCallable("refreshSeasonArchive").call().await()
+            archived[uid] = id
+        }
+        return user(uid).collection("seasons").get(Source.DEFAULT).await().documents.map {
+            SeasonXp(it.id, it.getLong("xp")?.toInt() ?: 0, it.getString("medal"))
         }.sortedByDescending { it.id }
+    }
 
-    suspend fun missions(uid: String, window: MissionWindow): MissionBoard {
+    suspend fun missions(uid: String, window: MissionWindow, today: LocalDate): MissionBoard = coroutineScope {
         val user = user(uid)
         val progress = user.collection("missionProgress").document(window.id)
-        val ledger = user.collection("coinTransactions")
-        val range = ledger.whereGreaterThanOrEqualTo("createdAt", Timestamp(Date(TurnixCalendar.instant(window.start))))
-            .whereLessThan("createdAt", Timestamp(Date(TurnixCalendar.instant(window.end))))
-            .orderBy("createdAt")
-        val cursorKey = "$uid/${window.id}"
-        var cursor = cursors[cursorKey]
-        do {
-            val query = if (cursor != null) range.startAfter(cursor) else range
-            val batch = query.limit(100).get(Source.SERVER).await().documents
-            for (event in batch) {
-                run {
-                    val receipt = progress.collection("applied").document(event.id)
-                    db.runTransaction { tx ->
-                        if (tx.get(receipt).exists()) return@runTransaction
-                        val before = tx.get(progress)
-                        val wins = readWins(before).toMutableList()
-                        var days = before.getLong("days") ?: 0
-                        if (event.getString("type") == "daily_checkin") days++
-                        else if (event.getString("type") == "online_win") wins[GameKind.fromId(event.getString("gameId")).ordinal]++
-                        else return@runTransaction
-                        tx.set(progress, mapOf("scope" to window.scope.key, "event" to event.id,
-                            "wins" to wins, "days" to days))
-                        tx.set(receipt, mapOf("at" to stamp))
-                    }.await()
-                    cursors[cursorKey] = event
-                }
-            }
-            cursor = batch.lastOrNull()
-        } while (batch.size == 100)
-
-        val current = progress.get(Source.SERVER).await()
-        val wins = readWins(current)
-        val days = current.getLong("days")?.toInt() ?: 0
+        val split = TurnixCalendar.seasonStart(today).takeIf { window.scope == MissionScope.Weekly && it > window.start }
+        val legacyId = split?.let { "w-${it.toEpochDay()}" }
+        val legacyLoad = async { legacyId?.let { user.collection("missionProgress").document(it).get(Source.DEFAULT).await() } }
+        val claims = (0..2).map { i -> async {
+            user.collection("missionClaims").document("${window.id}-$i").get(Source.DEFAULT).await().exists() ||
+                (legacyId != null && user.collection("missionClaims").document("$legacyId-$i").get(Source.DEFAULT).await().exists())
+        } }
+        val seasonLoad = async { currentSeason(uid, today) }
+        val current = progress.get(Source.DEFAULT).await()
+        val splitProgress = legacyLoad.await()
+        val legacy = (current.get("wins") as? List<*>).orEmpty()
+        val splitWins = (splitProgress?.get("wins") as? List<*>).orEmpty()
+        val wins = (0..5).map { i ->
+            ((legacy.getOrNull(i) as? Number)?.toInt() ?: 0) + (current.getLong("game$i")?.toInt() ?: 0) +
+                ((splitWins.getOrNull(i) as? Number)?.toInt() ?: 0)
+        }
+        val days = (current.getLong("days")?.toInt() ?: 0) + (splitProgress?.getLong("days")?.toInt() ?: 0)
         val definitions = when (window.scope) {
             MissionScope.Daily -> listOf(Triple("Check in today", days, 1),
                 Triple("Win 3 online battles", wins.sum(), 3), Triple("Win 1 Connect Four battle", wins[1], 1))
@@ -146,30 +136,19 @@ class ProgressionRepository(private val db: FirebaseFirestore) {
         val missions = definitions.mapIndexedNotNull { i, (name, count, target) ->
             if (window.scope == MissionScope.Weekly && i == 1 && window.end.toEpochDay() - window.start.toEpochDay() < target)
                 null
-            else Mission(i, name, count, target, xp[i], user.collection("missionClaims")
-                .document("${window.id}-$i").get(Source.SERVER).await().exists())
+            else Mission(i, name, count, target, xp[i], claims[i].await())
         }
-        val id = TurnixCalendar.season(window.start)
-        val season = user.collection("seasons").document(id).get(Source.SERVER).await()
-        return MissionBoard(window, missions, SeasonXp(id, season.getLong("xp")?.toInt() ?: 0))
+        MissionBoard(window, missions, seasonLoad.await())
     }
 
-    suspend fun claim(uid: String, window: MissionWindow, mission: Mission): Boolean {
-        val user = user(uid)
-        val id = "${window.id}-${mission.index}"
-        val claim = user.collection("missionClaims").document(id)
-        val seasonId = TurnixCalendar.season(window.start)
-        val season = user.collection("seasons").document(seasonId)
-        return db.runTransaction { tx ->
-            if (tx.get(claim).exists()) return@runTransaction false
-            val xp = tx.get(season).getLong("xp") ?: 0
-            tx.set(season, mapOf("xp" to xp + mission.xp, "lastClaim" to id))
-            tx.set(claim, mapOf("scope" to window.scope.key, "n" to mission.index,
-                "season" to seasonId, "xp" to mission.xp, "createdAt" to stamp))
-            true
-        }.await()
+    suspend fun claim(window: MissionWindow, mission: Mission): MissionGrant {
+        val result = functions.getHttpsCallable("claimMissionReward")
+            .call(mapOf("scope" to window.scope.key, "windowId" to window.id, "index" to mission.index))
+            .await().data as? Map<*, *> ?: error("Invalid mission response.")
+        val seasonId = result["season"] as? String
+        val xp = (result["seasonalXp"] as? Number)?.toInt()
+        return MissionGrant(result["awarded"] == true,
+            if (seasonId != null && xp != null) SeasonXp(seasonId, xp) else null,
+            result["rankUp"] == true, result["claimId"] as? String)
     }
-
-    private fun readWins(doc: DocumentSnapshot): List<Int> =
-        (doc.get("wins") as? List<*>)?.map { (it as Number).toInt() } ?: List(6) { 0 }
 }

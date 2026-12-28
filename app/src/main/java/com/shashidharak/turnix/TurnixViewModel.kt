@@ -44,6 +44,8 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     var currentSeason by mutableStateOf<SeasonXp?>(null); private set
     var missionScope by mutableStateOf(MissionScope.Daily); private set
     var missionBoard by mutableStateOf<MissionBoard?>(null); private set
+    var missionGrant by mutableStateOf<MissionGrant?>(null); private set
+    private val missionCache = mutableMapOf<String, MissionBoard>()
     var missionReward by mutableStateOf<Mission?>(null); private set
     private var checkinJob: Job? = null
     private var progressionJob: Job? = null
@@ -112,7 +114,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         stopListeners(); uid=user; busy=false
         checkin=Checkin(); checkinBusy=false; checkinError=false; progressionBusy=false; progressionError=false
         checkinReady=false; rewardedCheckinDay=-1; loginStreak=0; longestLoginStreak=0
-        lastClockTime=0; seasons=emptyList(); missionBoard=null; missionReward=null
+        lastClockTime=0; seasons=emptyList(); missionBoard=null; missionReward=null; missionGrant=null; missionCache.clear()
         streakDays=emptySet(); currentSeason=null; selectedGame=GameKind.TicTacToe
         profile=Profile(); history=emptyList(); historyLoading=false; match=null; waitingUntil=null; message=null
         accountError=false; historyError=false; matchError=false; profileCached=false
@@ -588,7 +590,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
 
     fun selectMissionScope(scope: MissionScope) {
         missionScope = scope
-        missionBoard = null
+        missionBoard = missionCache[TurnixCalendar.window(today,scope).id]
         refreshProgression()
     }
 
@@ -604,12 +606,13 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
                 when (target) {
                     Page.Streak -> streakDays = progression.streakDays(user,today.toEpochDay())
                     Page.Season, Page.Medals -> {
-                        seasons = progression.seasons(user)
+                        seasons = progression.seasons(user,today)
                         val id = TurnixCalendar.season(today)
                         currentSeason = seasons.firstOrNull { it.id == id } ?: SeasonXp(id,0)
                     }
                     Page.Missions -> {
-                        val board = progression.missions(user,TurnixCalendar.window(today,missionScope))
+                        val board = progression.missions(user,TurnixCalendar.window(today,missionScope),today)
+                        missionCache[board.window.id] = board
                         missionBoard = board
                         currentSeason = board.season
                     }
@@ -629,14 +632,19 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         progressionError = false
         progressionJob = viewModelScope.launch {
             try {
-                if (progression.claim(user, board.window, mission)) {
+                val result = progression.claim(board.window, mission)
+                if (result.awarded) {
                     missionReward = mission
+                    missionGrant = result
+                    result.season?.let { currentSeason = it }
+                    val updated = board.copy(missions = board.missions.map {
+                        if (it.index == mission.index) it.copy(claimed = true) else it
+                    }, season = result.season ?: board.season)
+                    missionCache[board.window.id] = updated
+                    missionBoard = updated
                     if (page == Page.Missions) page = Page.MissionReward
-                    try { currentSeason = progression.currentSeason(user,today) }
-                    catch (error: CancellationException) { throw error }
-                    catch (_: Exception) { /* The verified reward can still be shown. */ }
                 } else {
-                    val updated = progression.missions(user, board.window)
+                    val updated = progression.missions(user, TurnixCalendar.window(today, board.window.scope),today)
                     missionBoard = updated
                     currentSeason = updated.season
                 }

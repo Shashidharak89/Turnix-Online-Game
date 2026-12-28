@@ -624,8 +624,7 @@ internal fun MissionsScreen(vm: TurnixViewModel) {
                     if (done) {
                         MissionCheckAnimated(
                             modifier = Modifier.size(22.dp),
-                            mode = PlaybackMode.ON_EVENT,
-                            eventKey = "mission:${board.window.id}:${mission.index}:${mission.claimed}"
+                            mode = PlaybackMode.STATIC
                         )
                     }
                     Text(mission.name, Modifier.weight(1f), fontWeight = FontWeight.Bold)
@@ -644,13 +643,23 @@ internal fun MissionsScreen(vm: TurnixViewModel) {
 }
 
 @Composable
-internal fun MissionReward(mission: Mission?, back: () -> Unit) {
+internal fun MissionReward(mission: Mission?, grant: MissionGrant?, back: () -> Unit) {
     if (mission == null) {
         Action("Back to missions", back)
         return
     }
-    EndSummary("Mission complete!", true, mission.name, eventKey = "mission_reward_${mission.index}_${mission.xp}")
+    EndSummary("Mission complete!", true, mission.name, eventKey = grant?.claimId)
     CardBox(color = Active) { CenteredTitle("+${mission.xp} XP") }
+    val upgraded = grant?.season?.takeIf { grant.rankUp }
+    if (upgraded != null) {
+        val medal = Medal.from(upgraded.xp)
+        CardBox(color = Active) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MedalAnimated(medal, Modifier.size(50.dp), mode = PlaybackMode.ON_EVENT, eventKey = grant.claimId)
+                Text("Rank up · ${medal.title}", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
     CenteredText("Awarded to your season. Your coin balance is unchanged.")
     Action("Back to missions", back)
 }
@@ -690,6 +699,7 @@ internal fun SeasonScreen(vm: TurnixViewModel, visitKey: Int, navigate: (Page) -
     else SeasonBanner(vm.seasons.firstOrNull { it.id == current } ?: SeasonXp(current,0), animateMedal = true, visitKey = visitKey)
     val start = TurnixCalendar.seasonStart(vm.today)
     CenteredText("$start – ${start.plusMonths(3).minusDays(1)} · IST")
+    CenteredText("${start.plusMonths(3).toEpochDay() - vm.today.toEpochDay()} calendar days left")
     Text("Ranks this quarter", fontWeight = FontWeight.Bold)
     for (medal in Medal.entries) {
         CardBox(padding = 8) {
@@ -713,7 +723,7 @@ internal fun MedalArchive(vm: TurnixViewModel) {
     else if (vm.progressionError) Action("Retry archive", vm::refreshProgression, kind = ButtonKind.Secondary)
     else if (past.isEmpty()) CenteredText("Completed seasons you earned XP in will appear here.")
     else past.forEach { season ->
-        val medal = Medal.from(season.xp)
+        val medal = Medal.entries.firstOrNull { it.title == season.archivedMedal } ?: Medal.from(season.xp)
         CardBox {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Art(medal.art, Modifier.size(48.dp))

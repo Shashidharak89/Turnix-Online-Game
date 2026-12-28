@@ -7,8 +7,9 @@ exports.checkInUser = checkInUser;
 exports.processCheckIn = processCheckIn;
 const firestore_1 = require("firebase-admin/firestore");
 const https_1 = require("firebase-functions/v2/https");
-const checkInDay = (now) => Math.floor((now + 330 * 60_000) / 86_400_000);
-exports.checkInDay = checkInDay;
+const calendar_js_1 = require("./calendar.js");
+Object.defineProperty(exports, "checkInDay", { enumerable: true, get: function () { return calendar_js_1.checkInDay; } });
+const progression_js_1 = require("./progression.js");
 function nextStreak(lastDay, streak, longest, today) {
     const current = lastDay === today ? Math.max(1, streak) : lastDay === today - 1 ? streak + 1 : 1;
     return { current, longest: Math.max(current, longest) };
@@ -24,7 +25,7 @@ function checkInUser(req) {
     return req.auth.uid;
 }
 async function processCheckIn(db, uid, claim, now = Date.now()) {
-    const today = (0, exports.checkInDay)(now);
+    const today = (0, calendar_js_1.checkInDay)(now);
     const profile = db.doc(`users/${uid}`);
     // The user-scoped path and existing day ID preserve legacy ledger and mission compatibility.
     const ledger = profile.collection('coinTransactions').doc(`checkin-${today}`);
@@ -50,6 +51,7 @@ async function processCheckIn(db, uid, claim, now = Date.now()) {
                 longestLoginStreak: login.longest, lastEligibleLoginAt: firestore_1.FieldValue.serverTimestamp() });
         }
         if (awarded) {
+            (0, progression_js_1.recordMissionEvent)(tx, profile, now);
             tx.create(ledger, { type: 'daily_checkin', day: today, cycle: reward.cycle,
                 amount: reward.amount, createdAt: firestore_1.FieldValue.serverTimestamp() });
             Object.assign(updates, { lastCheckinDay: today, lastCheckinAt: firestore_1.FieldValue.serverTimestamp(),

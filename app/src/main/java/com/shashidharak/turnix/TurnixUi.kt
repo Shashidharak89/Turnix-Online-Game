@@ -222,7 +222,7 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
                             Page.Season -> SeasonScreen(vm, pageVisit, ::navigate)
                             Page.Medals -> MedalArchive(vm)
                             Page.Calendar -> SeasonCalendar(vm.today)
-                            Page.MissionReward -> MissionReward(vm.missionReward) { vm.go(Page.Missions) }
+                            Page.MissionReward -> MissionReward(vm.missionReward, vm.missionGrant) { vm.go(Page.Missions) }
                         }
                     }
                 }

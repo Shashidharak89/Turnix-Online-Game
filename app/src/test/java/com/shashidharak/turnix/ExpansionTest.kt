@@ -119,8 +119,9 @@ class ExpansionTest {
         for (month in listOf(1,4,7,10)) {
             val date = LocalDate.of(2026,month,1)
             assertEquals(date,TurnixCalendar.seasonStart(date))
-            assertEquals(date,TurnixCalendar.window(date,MissionScope.Weekly).start)
-            assertEquals(date,TurnixCalendar.window(date.minusDays(1),MissionScope.Weekly).end)
+            val monday = date.minusDays((date.dayOfWeek.value - 1).toLong())
+            assertEquals(monday,TurnixCalendar.window(date,MissionScope.Weekly).start)
+            assertEquals(monday.plusDays(7),TurnixCalendar.window(date,MissionScope.Weekly).end)
         }
         assertEquals(LocalDate.of(2026,12,21),TurnixCalendar.window(LocalDate.of(2026,12,27),MissionScope.Weekly).start)
     }
