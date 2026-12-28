@@ -4,6 +4,9 @@ import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.functions.FirebaseFunctions
+import com.google.firebase.functions.FirebaseFunctionsException
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.tasks.await
 import kotlin.random.Random
@@ -150,49 +153,35 @@ class TurnixRepository(private val db: FirebaseFirestore, private val now: () ->
         return block()
     }
 
-    suspend fun move(uid: String, id: String, index: Int, revision: Int) {
-        db.runTransaction { tx ->
-            val ref = match(id)
-            val match = tx.get(ref)
-            check(match.getString("status") == "active" && match.getString("turnUid") == uid &&
-                match.getLong("revision")?.toInt() == revision) { "The board has changed." }
-            val game = GameKind.fromId(match.getString("gameId"))
-            if (game != GameKind.TicTacToe) {
-                val state = readArena(match)
-                val next = Arena.play(game, state, index)
-                val winner = when (next.winner) {
-                    1 -> match.getString("xUid")
-                    2 -> match.getString("oUid")
-                    else -> null
-                }
-                tx.update(ref, mapOf(
-                    "cells" to next.cells.indexed(), "stats" to next.stats, "lastAction" to index,
-                    "recent" to next.recent, "revision" to next.ply, "updatedAt" to serverTime,
-                    "status" to if (winner != null) "won" else if (next.ended) "draw" else "active",
-                    "winnerUid" to winner, "turnUid" to if (next.ended) null else
-                        match.getString(if (next.turn == 1) "xUid" else "oUid")
-                ))
-                if (winner == uid) credit(tx, uid, id, game)
-                return@runTransaction
+    private val functions by lazy { FirebaseFunctions.getInstance("us-central1") }
+
+    suspend fun move(id: String, index: Int, revision: Int) {
+        val sequence = revision.toLong() + 1
+        val result = try {
+            functions.getHttpsCallable("submitOnlineMove")
+                .withTimeout(35, TimeUnit.SECONDS)
+                .call(mapOf("matchId" to id, "sequence" to sequence, "action" to index))
+                .await()
+        } catch (error: FirebaseFunctionsException) {
+            val message = when (error.code) {
+                FirebaseFunctionsException.Code.UNAVAILABLE,
+                FirebaseFunctionsException.Code.DEADLINE_EXCEEDED ->
+                    "Could not confirm the move. Check your connection and try again."
+                FirebaseFunctionsException.Code.UNAUTHENTICATED -> "Sign in again to submit a move."
+                FirebaseFunctionsException.Code.RESOURCE_EXHAUSTED -> "Too many requests. Wait a moment and try again."
+                FirebaseFunctionsException.Code.NOT_FOUND -> "The match is no longer available."
+                FirebaseFunctionsException.Code.FAILED_PRECONDITION,
+                FirebaseFunctionsException.Code.INVALID_ARGUMENT,
+                FirebaseFunctionsException.Code.PERMISSION_DENIED,
+                FirebaseFunctionsException.Code.ABORTED -> "The server rejected the move. Check the board and try again."
+                else -> "Turnix could not confirm the move. Try again."
             }
-            val board = readBoard(match.get("board")).toMutableList()
-            check(board.getOrNull(index) == "") { "That square is occupied." }
-            val isX = match.getString("xUid") == uid
-            board[index] = if (isX) "X" else "O"
-            val won = TicTacToe.winner(board) != null
-            val status = when {
-                won -> "won"
-                TicTacToe.done(board) -> "draw"
-                else -> "active"
-            }
-            tx.update(ref, mapOf(
-                "board" to board.indices.associate { it.toString() to board[it] },
-                "status" to status, "winnerUid" to if (won) uid else null,
-                "turnUid" to if (status == "active") match.getString(if (isX) "oUid" else "xUid") else null,
-                "revision" to revision + 1, "lastCell" to index.toString(), "updatedAt" to serverTime
-            ))
-            if (won) credit(tx, uid, id, game)
-        }.await()
+            throw IllegalStateException(message, error)
+        }
+        val acceptedSequence = ((result.data as? Map<*, *>)?.get("sequence") as? Number)?.toLong()
+        check(acceptedSequence != null && acceptedSequence >= sequence) {
+            "Turnix returned an unexpected move response. Check the board before retrying."
+        }
     }
 
     private fun credit(tx: com.google.firebase.firestore.Transaction, uid: String, id: String, game: GameKind) {
@@ -234,45 +223,6 @@ class TurnixRepository(private val db: FirebaseFirestore, private val now: () ->
             tx.update(ref, mapOf("ready" to ready, "phase" to if (ready.all { it }) "shot" else "setup",
                 "turnUid" to if (ready.all { it }) state.getString("xUid") else null,
                 "revision" to requireNotNull(state.getLong("revision")) + 1, "updatedAt" to serverTime))
-        }.await()
-    }
-
-    suspend fun fleetShot(id: String, uid: String, cell: Int, revision: Int) {
-        db.runTransaction { tx ->
-            val ref = match(id)
-            val state = tx.get(ref)
-            val fleet = readFleet(state)
-            val side = if (uid == state.getString("xUid")) 1 else 2
-            check(state.getString("status") == "active" && fleet.phase == "shot"
-                && state.getLong("revision")?.toInt() == revision && uid == state.getString("turnUid")
-                && cell in 0..15 && cell !in fleet.shots(side))
-            tx.update(ref, mapOf("phase" to "resolve", "pending" to cell,
-                "revision" to revision+1, "updatedAt" to serverTime))
-        }.await()
-    }
-
-    suspend fun resolveFleet(id: String, uid: String, revision: Int) {
-        db.runTransaction { tx ->
-            val ref = match(id)
-            val state = tx.get(ref)
-            val fleet = readFleet(state)
-            val attacker = state.getString("turnUid")
-            val x = attacker == state.getString("xUid")
-            check(state.getString("status") == "active" && fleet.phase == "resolve" &&
-                state.getLong("revision")?.toInt() == revision &&
-                uid == state.getString(if (x) "oUid" else "xUid"))
-            val placement = tx.get(ref.collection("placements").document(uid))
-            val cells = (placement.get("cells") as List<*>).map { (it as Number).toInt() }
-            val hit = fleet.pending in cells
-            val shots = fleet.shots(if (x) 1 else 2) + (fleet.pending to if (hit) 2 else 1)
-            val hits = if (x) listOf(shots.values.count { it == 2 },fleet.shotsO.values.count { it == 2 })
-                else listOf(fleet.shotsX.values.count { it == 2 },shots.values.count { it == 2 })
-            val won = hits[if (x) 0 else 1] == 4
-            tx.update(ref, mapOf(
-                (if (x) "shotsX" else "shotsO") to shots.mapKeys { it.key.toString() },
-                "hits" to hits, "pending" to -1, "phase" to if (won) "terminal" else "shot",
-                "status" to if (won) "won" else "active", "winnerUid" to if (won) attacker else null,
-                "turnUid" to if (won) null else uid, "revision" to revision+1, "updatedAt" to serverTime))
         }.await()
     }
 

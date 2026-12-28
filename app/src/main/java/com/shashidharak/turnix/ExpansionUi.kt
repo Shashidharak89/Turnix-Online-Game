@@ -742,10 +742,6 @@ internal fun OnlineFleet(vm: TurnixViewModel, leave: () -> Unit) {
     val active = battle.status == "active"
     val ownTurn = battle.turnUid == vm.uid
     val enabled = active && !battle.cached && !vm.busy && seconds > 0
-    val defend = enabled && fleet.phase == "resolve" && !ownTurn
-    LaunchedEffect(battle.id, battle.revision, battle.cached) {
-        if (defend) vm.resolveOnlineFleet()
-    }
     if (!active) {
         val win = battle.winnerUid == vm.uid && battle.status == "won" && !battle.cached
         EndSummary(if (battle.cached) "Reconnecting…" else resultTitle(battle.status,win),win,when {
@@ -790,7 +786,6 @@ internal fun OnlineFleet(vm: TurnixViewModel, leave: () -> Unit) {
         Text("Your fleet",fontWeight = FontWeight.Bold)
         SeaGrid(vm.onlineFleetCells,theirs.keys,theirs.filterValues { it == 2 }.keys,
             pending.takeIf { !ownTurn && fleet.phase == "resolve" },emptySet(), {}, boardKey = "fleet_o_self_${battle.id}")
-        if (defend) Action("Confirm shot",vm::resolveOnlineFleet)
     }
     if (seconds == 0L) Action("End expired match",{ vm.leave(true) },!vm.busy && !battle.cached)
     Action("Leave battle",leave,!vm.busy,ButtonKind.Secondary)

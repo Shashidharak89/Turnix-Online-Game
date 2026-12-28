@@ -397,7 +397,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     fun move(index:Int){
         val m=match?:return
         if(m.cached||m.status!="active"||m.turnUid!=uid||(m.game == GameKind.TicTacToe && m.board.getOrNull(index)!=""))return
-        action { repository.move(it, m.id, index, m.revision) }
+        action { repository.move(m.id, index, m.revision) }
     }
     fun leave(timeout:Boolean=false) {
         val id=matchId?:return
@@ -472,12 +472,8 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
 
     fun shootOnlineFleet(cell: Int) {
         val state = match ?: return
-        action { user -> repository.fleetShot(state.id,user,cell,state.revision) }
-    }
-
-    fun resolveOnlineFleet() {
-        val state = match ?: return
-        action { user -> repository.resolveFleet(state.id,user,state.revision) }
+        if (state.cached || state.status != "active" || state.turnUid != uid) return
+        action { repository.move(state.id, cell, state.revision) }
     }
 
     fun claimBattle() {
