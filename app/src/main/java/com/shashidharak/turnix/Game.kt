@@ -31,5 +31,5 @@ data class Battle(
     val id: String, val board: List<String>, val xUid: String, val oUid: String,
     val names: Map<String,String>, val turnUid: String?, val status: String, val winnerUid: String?,
     val line: List<Int>, val revision: Int, val deadlineMs: Long?, val cached: Boolean, val game: GameKind = GameKind.TicTacToe,
-    val arena: ArenaState? = null, val fleet: FleetBattle? = null
+    val arena: ArenaState? = null, val fleet: FleetBattle? = null, val rewardedUid: String? = null, val rewardAmount: Int = 0
 )

@@ -101,14 +101,17 @@ internal fun ArenaOnline(vm: TurnixViewModel, leave: () -> Unit) {
     val seconds = secondsUntil(battle.deadlineMs, vm::estimatedServerTime)
     if (battle.status != "active") {
         val won = battle.winnerUid == vm.uid
+        val rewarded = won && battle.confirmedReward(vm.uid)
         EndSummary(
             if (battle.cached) "Reconnecting…" else resultTitle(battle.status, won),
             won && !battle.cached,
             when {
                 battle.cached -> "Waiting for the server to confirm the result."
+                rewarded -> "+${battle.rewardAmount} coins"
                 else -> "No coins awarded"
             },
             eventKey = if (won && !battle.cached) "arena_win_${battle.id}" else null,
+            showRewardCoin = rewarded, rewardKey = "arena_coin_${battle.id}",
         )
         ArenaContent(battle.game, state, side, false, false, boardKey = "online_${battle.id}") {}
         Action("Play again", { vm.findMatch(battle.game) }, !battle.cached && !vm.busy)
@@ -736,12 +739,14 @@ internal fun OnlineFleet(vm: TurnixViewModel, leave: () -> Unit) {
     val enabled = active && !battle.cached && !vm.busy && seconds > 0
     if (!active) {
         val win = battle.winnerUid == vm.uid && battle.status == "won" && !battle.cached
+        val rewarded = win && battle.confirmedReward(vm.uid)
         EndSummary(if (battle.cached) "Reconnecting…" else resultTitle(battle.status,win),win,when {
             battle.cached -> "Waiting for the server"
+            rewarded -> "+${battle.rewardAmount} coins"
             else -> "No coins awarded"
         },
             eventKey = if (win) "fleet_win_${battle.id}" else null,
-            showRewardCoin = false)
+            showRewardCoin = rewarded, rewardKey = "fleet_coin_${battle.id}")
         Action("Play again", { vm.findMatch(GameKind.Battleship) }, !vm.busy && !battle.cached)
         Action("Back to home", { vm.go(Page.Home) }, !vm.busy, ButtonKind.Secondary)
         return

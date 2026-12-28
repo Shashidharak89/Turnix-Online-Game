@@ -39,6 +39,11 @@ internal fun readOnlineBattle(id: String, data: Map<*, *>, cached: Boolean): Bat
     val names = (data["names"] as? Map<*, *>).orEmpty().mapNotNull { (key, value) ->
         if (key is String && value is String) key to value else null
     }.toMap()
+    val reward = data["reward"] as? Map<*, *>
     return Battle(id, board, first, second, names, state["nextUid"] as? String, status,
-        winner, line, sequence, (data["deadlineMs"] as? Number)?.toLong(), cached, game, arena, fleet)
+        winner, line, sequence, (data["deadlineMs"] as? Number)?.toLong(), cached, game, arena, fleet,
+        reward?.get("winnerUid") as? String, (reward?.get("amount") as? Number)?.toInt() ?: 0)
 }
+
+internal fun Battle.confirmedReward(uid: String?): Boolean =
+    uid != null && !cached && status == "won" && rewardedUid == uid && rewardAmount == 10

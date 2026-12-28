@@ -2,20 +2,18 @@ import {initializeApp} from 'firebase-admin/app';
 import {FieldValue, getFirestore} from 'firebase-admin/firestore';
 import {onCall, HttpsError} from 'firebase-functions/v2/https';
 import {setGlobalOptions} from 'firebase-functions/v2';
-import {logger} from 'firebase-functions';
+import {settleReward} from './rewards.js';
 import {getDatabase} from 'firebase-admin/database';
 import {onDocumentWritten} from 'firebase-functions/v2/firestore';
 import {games, replay, submitMove, validFleet, InvalidMove, type Game, type Move, type Fleets} from './games.js';
 initializeApp();
-setGlobalOptions({region:'us-central1', maxInstances:5, memory:'256MiB', timeoutSeconds:30});
+setGlobalOptions({region:'us-central1', minInstances:0, maxInstances:5, memory:'256MiB', timeoutSeconds:30});
 const db=getFirestore();
 const rtdb=getDatabase();
 const requireUser=(uid:string|undefined, app?:unknown)=>{if(!uid) throw new HttpsError('unauthenticated','Sign in required'); if(!app) throw new HttpsError('failed-precondition','App Check required'); return uid;};
 const rate=async(uid:string,key:string,limit=12)=>{const ref=db.doc(`rateLimits/${uid}_${key}`); await db.runTransaction(async tx=>{const s=await tx.get(ref);const now=Date.now();const d=s.data();if(d&&now-d.startedAt<60000&&d.count>=limit) throw new HttpsError('resource-exhausted','Try again later');tx.set(ref,{startedAt:d&&now-d.startedAt<60000?d.startedAt:now,count:d&&now-d.startedAt<60000?d.count+1:1});});};
 export const getLeaderboard=onCall({enforceAppCheck:true},async req=>{const uid=requireUser(req.auth?.uid,req.app);const period=String(req.data?.period??'today');if(!['today','week','quarter','all'].includes(period))throw new HttpsError('invalid-argument','Invalid period');await rate(uid,'leaderboard',30);const snap=await db.collection('leaderboards').doc(period).collection('players').orderBy('wins','desc').orderBy('uid').limit(50).get();const rows=snap.docs.map(d=>({uid:d.id,wins:d.get('wins')??0,name:d.get('displayName')??'Turnix player',photoUrl:d.get('photoUrl')??null}));return {rows,hasMore:snap.size===50};});
 export const attachReferral=onCall({enforceAppCheck:true},async req=>{const uid=requireUser(req.auth?.uid,req.app);const code=String(req.data?.code??'').trim().toUpperCase();if(!/^[A-Z0-9]{8}$/.test(code))throw new HttpsError('invalid-argument','Invalid referral code');await rate(uid,'referral',5);const codeSnap=await db.doc(`referralCodes/${code}`).get();if(!codeSnap.exists)throw new HttpsError('not-found','Referral code not found');const referrer=codeSnap.get('uid');if(referrer===uid)throw new HttpsError('failed-precondition','You cannot refer yourself');await db.runTransaction(async tx=>{const ref=db.doc(`referrals/${uid}`);const old=await tx.get(ref);if(old.exists)throw new HttpsError('already-exists','Referral attribution is already set');tx.create(ref,{referredUid:uid,referrerUid:referrer,status:'pending',qualifyingWins:0,createdAt:FieldValue.serverTimestamp()});});return {attached:true};});
-export const onOnlineMatchFinalized=onCall({enforceAppCheck:true},async req=>{const uid=requireUser(req.auth?.uid,req.app);const matchId=String(req.data?.matchId??'');if(!/^[A-Za-z0-9_-]{8,128}$/.test(matchId))throw new HttpsError('invalid-argument','Invalid match id');await rate(uid,'finalize',8);logger.warn('Match finalization requires trusted move validation; reward withheld',{uid,matchId});throw new HttpsError('failed-precondition','Authoritative move history is not available to the reward validator; no reward was issued.');});
-
 const sessions = db.collection('onlineSessions');
 const matches = db.collection('onlineMatches');
 const fleets = db.collection('onlineFleets');
@@ -64,7 +62,7 @@ export const createOnlineMatch = onCall(callable, async req => {
         const players: [string, string] = [other, uid];
         const setup = game === 'mini_battleship';
         tx.create(match, {
-          game, playerIds: players, names: {[other]: opponent.get('displayName') ?? 'Player',
+          protocolVersion: 1, game, playerIds: players, names: {[other]: opponent.get('displayName') ?? 'Player',
             [uid]: profile.get('displayName') ?? 'Player'}, status: 'active',
           version: 0, moves: [], ready: [false, false],
           gameState: setup ? null : initialState(game, players),
@@ -145,24 +143,49 @@ export const submitOnlineMove = onCall(callable, async req => {
       throw new HttpsError('failed-precondition', 'Match is not accepting moves');
     }
     const game = match.get('game') as Game;
-    let layouts: Fleets | undefined;
-    if (game === 'mini_battleship') {
-      const docs = await tx.getAll(...players.map(player => fleets.doc(id).collection('players').doc(player)));
-      const layout = (index: number): Fleets[number] => {
-        const cells = docs[index].get('cells');
-        return [[cells[0], cells[1]], [cells[2], cells[3]]];
-      };
-      layouts = [layout(0), layout(1)];
-    }
+    const layouts = await readLayouts(tx, id, game, players);
     try {
       const {state, log: moves} = submitMove(game, players, log, uid, sequence, action, layouts);
       const {shots, hits, ...publicState} = state;
       const gameState = {...publicState, recent: moves.slice(-4).map(move => move.action),
         shotsX: Object.fromEntries(shots[0].map(cell => [cell, hits[0].includes(cell) ? 2 : 1])),
         shotsO: Object.fromEntries(shots[1].map(cell => [cell, hits[1].includes(cell) ? 2 : 1]))};
+      if (state.ended && match.get('protocolVersion') === 1) await settleReward(tx, match, uid, moves, layouts);
       tx.update(match.ref, {moves, gameState, version: match.get('version') + 1,
         deadlineMs: Date.now() + 30_000, status: state.winnerUid ? 'won' : state.ended ? 'draw' : 'active'});
       return gameState;
+    } catch (error) {
+      if (error instanceof InvalidMove) throw new HttpsError('failed-precondition', error.message);
+      throw error;
+    }
+  });
+});
+
+async function readLayouts(tx: FirebaseFirestore.Transaction, id: string, game: Game, players: [string, string]): Promise<Fleets | undefined> {
+  if (game !== 'mini_battleship') return undefined;
+  const docs = await tx.getAll(...players.map(player => fleets.doc(id).collection('players').doc(player)));
+  const layout = (index: number): Fleets[number] => {
+    const cells = docs[index].get('cells');
+    if (!Array.isArray(cells) || cells.length !== 4) throw new HttpsError('failed-precondition', 'Fleet unavailable');
+    return [[cells[0], cells[1]], [cells[2], cells[3]]];
+  };
+  return [layout(0), layout(1)];
+}
+
+export const onOnlineMatchFinalized = onCall(callable, async req => {
+  const uid = requireUser(req.auth?.uid, req.app);
+  const id = matchId(req.data?.matchId);
+  return db.runTransaction(async tx => {
+    const match = await tx.get(matches.doc(id));
+    const players = participant(match, uid);
+    if (!['won', 'draw'].includes(match.get('status'))) {
+      throw new HttpsError('failed-precondition', 'Match is incomplete or ineligible');
+    }
+    const layouts = await readLayouts(tx, id, match.get('game'), players);
+    try {
+      const reward = await settleReward(tx, match, uid, match.get('moves'), layouts);
+      if (!match.get('reward')) tx.update(match.ref, {version: match.get('version') + 1});
+      return {amount: reward.winnerUid === uid ? reward.amount : 0};
     } catch (error) {
       if (error instanceof InvalidMove) throw new HttpsError('failed-precondition', error.message);
       throw error;
@@ -186,9 +209,9 @@ export const leaveOnlineMatch = onCall(callable, async req => {
 export const mirrorOnlineMatch = onDocumentWritten({document: 'onlineMatches/{id}', retry: true}, async event => {
   const match = event.data?.after;
   if (!match?.exists) return;
-  const {game, playerIds, names, status, ready, gameState, version, deadlineMs} = match.data()!;
+  const {game, playerIds, names, status, ready, gameState, version, deadlineMs, reward} = match.data()!;
   const members = Object.fromEntries(playerIds.map((uid: string) => [uid, true]));
   await rtdb.ref(`authoritativeMatches/${event.params.id}`).transaction(current =>
     current && current.version >= version ? undefined :
-      {game, playerIds, members, names, status, ready, gameState, version, deadlineMs});
+      {game, playerIds, members, names, status, ready, gameState, version, deadlineMs, reward: reward ?? null});
 });

@@ -178,7 +178,8 @@ service cloud.firestore {
         || validCheckin(uid, resource.data, request.resource.data));
       match /coinTransactions/{id} {
         allow get, list: if owner(uid);
-        allow create: if owner(uid) && checkinLedger(uid,id,request.resource.data);
+        allow create: if owner(uid) && id.matches('checkin-[0-9]+')
+          && checkinLedger(uid,id,request.resource.data);
       }
       match /clock/{id} {
         allow get: if owner(uid) && id == 'now';

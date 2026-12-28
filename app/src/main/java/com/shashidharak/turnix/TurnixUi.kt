@@ -500,9 +500,10 @@ private fun Online(vm: TurnixViewModel, confirm: () -> Unit) {
             else -> "Match ended"
         }
         Result(if (battle.cached) "Reconnecting…" else title, battle.board, battle.line,
-            false, !battle.cached && !vm.busy, { vm.findMatch() },
+            won && battle.confirmedReward(vm.uid), !battle.cached && !vm.busy, { vm.findMatch() },
             { vm.go(Page.Home) }, if (battle.cached) "Waiting for the server to confirm the result." else null,
-            eventKey = if (won && !battle.cached) "ttt_win_${battle.id}" else null)
+            eventKey = if (won && !battle.cached) "ttt_win_${battle.id}" else null,
+            rewardKey = "ttt_coin_${battle.id}")
         return
     }
 
