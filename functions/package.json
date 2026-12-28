@@ -1,1 +1,26 @@
-{"name":"turnix-functions","private":true,"main":"lib/index.js","engines":{"node":"20"},"scripts":{"build":"tsc","test":"node --test test/*.test.mjs","emulate":"firebase emulators:start --only auth,firestore,database,functions"},"dependencies":{"firebase-admin":"^13.0.0","firebase-functions":"^6.0.0"},"devDependencies":{"@types/node":"^22.0.0","typescript":"^5.7.0"}}
+{
+  "name": "turnix-functions",
+  "private": true,
+  "main": "lib/index.js",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "node --test test/*.test.mjs",
+    "emulate": "firebase --config ../firebase.json --project demo-turnix emulators:start --only auth,firestore,database,functions"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.0",
+    "firebase-functions": "^6.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  },
+  "overrides": {
+    "@firebase/util": "1.15.3",
+    "@firebase/database-types": "1.0.22",
+    "uuid": "11.1.1"
+  }
+}

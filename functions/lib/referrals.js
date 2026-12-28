@@ -9,16 +9,11 @@ exports.reviewReferral = reviewReferral;
 const node_crypto_1 = require("node:crypto");
 const auth_1 = require("firebase-admin/auth");
 const firestore_1 = require("firebase-admin/firestore");
+const security_js_1 = require("./security.js");
 const https_1 = require("firebase-functions/v2/https");
 const leaderboard_js_1 = require("./leaderboard.js");
-const options = { enforceAppCheck: true, region: 'us-central1', minInstances: 0, maxInstances: 5 };
+const options = security_js_1.callableOptions;
 const day = 86_400_000;
-function user(req) {
-    if (!req.auth || !req.app || req.auth.token.firebase.sign_in_provider !== 'google.com') {
-        throw new https_1.HttpsError('unauthenticated', 'Verified Google sign-in required');
-    }
-    return req.auth.uid;
-}
 async function referralCode(db, uid, generate = () => (0, node_crypto_1.randomBytes)(6).toString('hex').toUpperCase()) {
     const account = db.doc(`referralAccounts/${uid}`);
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -40,7 +35,7 @@ async function referralCode(db, uid, generate = () => (0, node_crypto_1.randomBy
     throw new https_1.HttpsError('resource-exhausted', 'Try generating a code again');
 }
 exports.getReferralCode = (0, https_1.onCall)(options, async (req) => {
-    const uid = user(req);
+    const uid = await (0, security_js_1.guardedCaller)(req, 'referrals');
     return { code: await referralCode((0, firestore_1.getFirestore)(), uid) };
 });
 async function attribute(db, uid, code, createdAt, now) {
@@ -78,7 +73,7 @@ async function attribute(db, uid, code, createdAt, now) {
     return { attached: true };
 }
 exports.attachReferral = (0, https_1.onCall)(options, async (req) => {
-    const uid = user(req);
+    const uid = await (0, security_js_1.guardedCaller)(req, 'referrals');
     const record = await (0, auth_1.getAuth)().getUser(uid);
     const code = typeof req.data?.code === 'string' ? req.data.code.trim().toUpperCase() : '';
     return attribute((0, firestore_1.getFirestore)(), uid, code, Date.parse(record.metadata.creationTime), Date.now());
@@ -137,7 +132,7 @@ async function reviewReferral(db, admin, id, action) {
             if (data.status !== 'approved')
                 throw new https_1.HttpsError('failed-precondition', 'Approval required');
             const config = await tx.get(db.doc('referralConfig/rewards'));
-            if (config.get('manualPayoutsEnabled') !== true)
+            if (process.env.TURNIX_ENABLE_REFERRAL_CREDIT !== 'true' || config.get('manualPayoutsEnabled') !== true)
                 throw new https_1.HttpsError('failed-precondition', 'Referral payouts are disabled');
             const coins = config.get('amount') ?? 50;
             if (!Number.isSafeInteger(coins) || coins < 1 || coins > 1000)
@@ -163,12 +158,15 @@ async function reviewReferral(db, admin, id, action) {
     });
 }
 exports.administerReferral = (0, https_1.onCall)(options, async (req) => {
-    const admin = user(req);
+    const admin = (0, security_js_1.verifiedCaller)(req);
     requireReferralAdmin(req.auth?.token.referralAdmin);
+    const account = await (0, auth_1.getAuth)().getUser(admin);
+    requireReferralAdmin(!account.disabled && account.customClaims?.referralAdmin === true);
+    await (0, security_js_1.guardedCaller)(req, 'referrals');
     return reviewReferral((0, firestore_1.getFirestore)(), admin, String(req.data?.id ?? ''), String(req.data?.action ?? ''));
 });
 exports.getReferralHistory = (0, https_1.onCall)(options, async (req) => {
-    const uid = user(req);
+    const uid = await (0, security_js_1.guardedCaller)(req, 'referrals');
     const db = (0, firestore_1.getFirestore)();
     const cursor = req.data?.after;
     if (cursor != null && (typeof cursor !== 'string' || !/^[^/]{1,128}$/.test(cursor))) {

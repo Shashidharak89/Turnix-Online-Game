@@ -1,5 +1,6 @@
 import {FieldValue, getFirestore, type Firestore} from 'firebase-admin/firestore';
-import {HttpsError, onCall, type CallableRequest} from 'firebase-functions/v2/https';
+import {callableOptions, guardedCaller, verifiedCaller} from './security.js';
+import {HttpsError, onCall} from 'firebase-functions/v2/https';
 
 import {checkInDay} from "./calendar.js";
 import {recordMissionEvent} from "./progression.js";
@@ -15,12 +16,7 @@ export function cycleReward(streak: number) {
   return {cycle, amount: cycle === 7 ? 10 : cycle};
 }
 
-export function checkInUser(req: Pick<CallableRequest, 'auth' | 'app'>) {
-  if (!req.auth || !req.app || req.auth.token.firebase.sign_in_provider !== 'google.com') {
-    throw new HttpsError('unauthenticated', 'Verified Google sign-in required');
-  }
-  return req.auth.uid;
-}
+export const checkInUser = verifiedCaller;
 
 export async function processCheckIn(db: Firestore, uid: string, claim: boolean, now = Date.now()) {
   const today = checkInDay(now);
@@ -63,7 +59,7 @@ export async function processCheckIn(db: Firestore, uid: string, claim: boolean,
   });
 }
 
-export const getDailyCheckIn = onCall({enforceAppCheck:true}, req =>
-  processCheckIn(getFirestore(), checkInUser(req), false));
-export const claimDailyCheckIn = onCall({enforceAppCheck:true}, req =>
-  processCheckIn(getFirestore(), checkInUser(req), true));
+export const getDailyCheckIn = onCall(callableOptions, async req =>
+  processCheckIn(getFirestore(), await guardedCaller(req,'economy'), false));
+export const claimDailyCheckIn = onCall(callableOptions, async req =>
+  processCheckIn(getFirestore(), await guardedCaller(req,'economy'), true));

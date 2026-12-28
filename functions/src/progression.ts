@@ -1,5 +1,6 @@
 import {FieldPath, FieldValue, getFirestore, type Firestore, type Transaction} from 'firebase-admin/firestore';
-import {HttpsError, onCall, type CallableRequest} from 'firebase-functions/v2/https';
+import {callableOptions, guardedCaller} from './security.js';
+import {HttpsError, onCall} from 'firebase-functions/v2/https';
 import {checkInDay} from './calendar.js';
 
 type Scope = 'd' | 'w' | 'm';
@@ -134,17 +135,10 @@ export async function claimMissionXp(db: Firestore, uid: string, scope: Scope, w
   });
 }
 
-function authenticated(req: CallableRequest) {
-  if (!req.auth || !req.app || req.auth.token.firebase?.sign_in_provider !== 'google.com') {
-    throw new HttpsError('unauthenticated','Verified Google sign-in required');
-  }
-  return req.auth.uid;
-}
-
-const callable = {enforceAppCheck:true, region:'us-central1', minInstances:0, maxInstances:5};
+const callable = callableOptions;
 export const refreshSeasonArchive = onCall(callable, async req => {
-  await archiveSeasons(getFirestore(),authenticated(req),Date.now());
+  await archiveSeasons(getFirestore(),await guardedCaller(req,'economy'),Date.now());
   return {ready:true};
 });
-export const claimMissionReward = onCall(callable, req =>
-  claimMissionXp(getFirestore(),authenticated(req),req.data?.scope,req.data?.windowId ?? '',req.data?.index,Date.now()));
+export const claimMissionReward = onCall(callable, async req =>
+  claimMissionXp(getFirestore(),await guardedCaller(req,'economy'),req.data?.scope,req.data?.windowId ?? '',req.data?.index,Date.now()));

@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.mirrorOnlineMatch = exports.leaveOnlineMatch = exports.onOnlineMatchFinalized = exports.submitOnlineMove = exports.placeOnlineFleet = exports.cancelOnlineSearch = exports.createOnlineMatch = exports.getReferralHistory = exports.administerReferral = exports.attachReferral = exports.getReferralCode = exports.claimDailyCheckIn = exports.getDailyCheckIn = exports.refreshSeasonArchive = exports.claimMissionReward = void 0;
+const security_js_1 = require("./security.js");
 const app_1 = require("firebase-admin/app");
 const firestore_1 = require("firebase-admin/firestore");
 const https_1 = require("firebase-functions/v2/https");
@@ -12,10 +13,6 @@ const games_js_1 = require("./games.js");
 (0, app_1.initializeApp)();
 (0, v2_1.setGlobalOptions)({ region: 'us-central1', minInstances: 0, maxInstances: 5, memory: '256MiB', timeoutSeconds: 30 });
 const db = (0, firestore_1.getFirestore)();
-const rtdb = (0, database_1.getDatabase)();
-const requireUser = (uid, app) => { if (!uid)
-    throw new https_1.HttpsError('unauthenticated', 'Sign in required'); if (!app)
-    throw new https_1.HttpsError('failed-precondition', 'App Check required'); return uid; };
 var progression_js_1 = require("./progression.js");
 Object.defineProperty(exports, "claimMissionReward", { enumerable: true, get: function () { return progression_js_1.claimMissionReward; } });
 Object.defineProperty(exports, "refreshSeasonArchive", { enumerable: true, get: function () { return progression_js_1.refreshSeasonArchive; } });
@@ -30,7 +27,7 @@ Object.defineProperty(exports, "getReferralHistory", { enumerable: true, get: fu
 const sessions = db.collection('onlineSessions');
 const matches = db.collection('onlineMatches');
 const fleets = db.collection('onlineFleets');
-const callable = { enforceAppCheck: true };
+const callable = security_js_1.callableOptions;
 function initialState(game, players) {
     const { shots, hits, ...state } = (0, games_js_1.replay)(game, players, []);
     return state;
@@ -42,10 +39,7 @@ function matchId(value) {
     return value;
 }
 exports.createOnlineMatch = (0, https_1.onCall)(callable, async (req) => {
-    const uid = requireUser(req.auth?.uid, req.app);
-    if (req.auth?.token.firebase.sign_in_provider !== 'google.com') {
-        throw new https_1.HttpsError('permission-denied', 'Google sign-in required');
-    }
+    const uid = await (0, security_js_1.guardedCaller)(req, 'matchmaking');
     const game = (req.data?.game === 'tic_tac_toe' ? 'ticTacToe' : req.data?.game);
     if (!games_js_1.games.includes(game))
         throw new https_1.HttpsError('invalid-argument', 'Unsupported game');
@@ -89,12 +83,13 @@ exports.createOnlineMatch = (0, https_1.onCall)(callable, async (req) => {
         }
         const expiry = now + 60_000;
         tx.set(queue, { uid, expiresAt: expiry });
-        tx.set(sessions.doc(uid), { state: 'waiting', game, expiresAt: expiry });
+        tx.set(sessions.doc(uid), { state: 'waiting', game, expiresAt: expiry,
+            purgeAfter: firestore_1.Timestamp.fromMillis(expiry + 86_400_000) });
         return { state: 'waiting', expiresAt: expiry };
     });
 });
 exports.cancelOnlineSearch = (0, https_1.onCall)(callable, async (req) => {
-    const uid = requireUser(req.auth?.uid, req.app);
+    const uid = await (0, security_js_1.guardedCaller)(req, 'matchmaking');
     return db.runTransaction(async (tx) => {
         const own = await tx.get(sessions.doc(uid));
         if (own.get('state') === 'matched')
@@ -115,7 +110,7 @@ function participant(snap, uid) {
     return players;
 }
 exports.placeOnlineFleet = (0, https_1.onCall)(callable, async (req) => {
-    const uid = requireUser(req.auth?.uid, req.app);
+    const uid = await (0, security_js_1.guardedCaller)(req, 'gameplay');
     const id = matchId(req.data?.matchId);
     const cells = req.data?.cells;
     if (!Array.isArray(cells) || cells.length !== 4)
@@ -144,10 +139,11 @@ exports.placeOnlineFleet = (0, https_1.onCall)(callable, async (req) => {
     });
 });
 exports.submitOnlineMove = (0, https_1.onCall)(callable, async (req) => {
-    const uid = requireUser(req.auth?.uid, req.app);
+    const uid = await (0, security_js_1.guardedCaller)(req, 'gameplay');
     const id = matchId(req.data?.matchId);
     const { action, sequence } = req.data ?? {};
-    if (!Number.isSafeInteger(action) || !Number.isSafeInteger(sequence)) {
+    if (!Number.isSafeInteger(action) || action < 0 || action > 15 ||
+        !Number.isSafeInteger(sequence) || sequence < 1 || sequence > 32) {
         throw new https_1.HttpsError('invalid-argument', 'Invalid move');
     }
     const completedAt = Date.now();
@@ -196,7 +192,7 @@ async function readLayouts(tx, id, game, players) {
     return [layout(0), layout(1)];
 }
 exports.onOnlineMatchFinalized = (0, https_1.onCall)(callable, async (req) => {
-    const uid = requireUser(req.auth?.uid, req.app);
+    const uid = await (0, security_js_1.guardedCaller)(req, 'economy');
     const id = matchId(req.data?.matchId);
     return db.runTransaction(async (tx) => {
         const match = await tx.get(matches.doc(id));
@@ -207,7 +203,9 @@ exports.onOnlineMatchFinalized = (0, https_1.onCall)(callable, async (req) => {
         const layouts = await readLayouts(tx, id, match.get('game'), players);
         try {
             const recordedAt = match.get('completedAt');
-            const reward = await (0, rewards_js_1.settleReward)(tx, match, uid, match.get('moves'), layouts, recordedAt?.toMillis());
+            if (!recordedAt)
+                throw new https_1.HttpsError('failed-precondition', 'Missing completion timestamp');
+            const reward = await (0, rewards_js_1.settleReward)(tx, match, uid, match.get('moves'), layouts, recordedAt.toMillis());
             if (!match.get('reward'))
                 tx.update(match.ref, { version: match.get('version') + 1 });
             return { amount: reward.winnerUid === uid ? reward.amount : 0 };
@@ -220,7 +218,7 @@ exports.onOnlineMatchFinalized = (0, https_1.onCall)(callable, async (req) => {
     });
 });
 exports.leaveOnlineMatch = (0, https_1.onCall)(callable, async (req) => {
-    const uid = requireUser(req.auth?.uid, req.app);
+    const uid = await (0, security_js_1.guardedCaller)(req, 'matchmaking');
     const id = matchId(req.data?.matchId);
     await db.runTransaction(async (tx) => {
         const match = await tx.get(matches.doc(id));
@@ -239,6 +237,6 @@ exports.mirrorOnlineMatch = (0, firestore_2.onDocumentWritten)({ document: 'onli
         return;
     const { game, playerIds, names, status, ready, gameState, version, deadlineMs, reward } = match.data();
     const members = Object.fromEntries(playerIds.map((uid) => [uid, true]));
-    await rtdb.ref(`authoritativeMatches/${event.params.id}`).transaction(current => current && current.version >= version ? undefined :
+    await (0, database_1.getDatabase)().ref(`authoritativeMatches/${event.params.id}`).transaction(current => current && current.version >= version ? undefined :
         { game, playerIds, members, names, status, ready, gameState, version, deadlineMs, reward: reward ?? null });
 });

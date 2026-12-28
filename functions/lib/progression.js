@@ -8,6 +8,7 @@ exports.missionList = missionList;
 exports.archiveSeasons = archiveSeasons;
 exports.claimMissionXp = claimMissionXp;
 const firestore_1 = require("firebase-admin/firestore");
+const security_js_1 = require("./security.js");
 const https_1 = require("firebase-functions/v2/https");
 const calendar_js_1 = require("./calendar.js");
 const scopes = ['d', 'w', 'm'];
@@ -137,15 +138,9 @@ async function claimMissionXp(db, uid, scope, windowId, index, now) {
         return { awarded: true, xp: mission.xp, seasonalXp: after, season, rankUp: (0, exports.rankFor)(before) !== (0, exports.rankFor)(after), claimId: id };
     });
 }
-function authenticated(req) {
-    if (!req.auth || !req.app || req.auth.token.firebase?.sign_in_provider !== 'google.com') {
-        throw new https_1.HttpsError('unauthenticated', 'Verified Google sign-in required');
-    }
-    return req.auth.uid;
-}
-const callable = { enforceAppCheck: true, region: 'us-central1', minInstances: 0, maxInstances: 5 };
+const callable = security_js_1.callableOptions;
 exports.refreshSeasonArchive = (0, https_1.onCall)(callable, async (req) => {
-    await archiveSeasons((0, firestore_1.getFirestore)(), authenticated(req), Date.now());
+    await archiveSeasons((0, firestore_1.getFirestore)(), await (0, security_js_1.guardedCaller)(req, 'economy'), Date.now());
     return { ready: true };
 });
-exports.claimMissionReward = (0, https_1.onCall)(callable, req => claimMissionXp((0, firestore_1.getFirestore)(), authenticated(req), req.data?.scope, req.data?.windowId ?? '', req.data?.index, Date.now()));
+exports.claimMissionReward = (0, https_1.onCall)(callable, async (req) => claimMissionXp((0, firestore_1.getFirestore)(), await (0, security_js_1.guardedCaller)(req, 'economy'), req.data?.scope, req.data?.windowId ?? '', req.data?.index, Date.now()));

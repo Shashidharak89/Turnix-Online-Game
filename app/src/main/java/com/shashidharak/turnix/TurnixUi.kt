@@ -167,6 +167,9 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
                                 TextButton(onClick = vm::clearMessage) { Text("Dismiss") }
                             }
                         }
+                        if (page == Page.Online && vm.match != null && vm.matchError) {
+                            Action("Retry match connection", vm::retryMatch, !vm.busy, ButtonKind.Secondary)
+                        }
                         if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                         when (page) {
                             Page.Login -> Login(loginBusy, pageVisit) {

@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.firebase.auth.FirebaseAuth
@@ -85,6 +86,8 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     var uid by mutableStateOf<String?>(null); private set
     private var profileListener: ListenerRegistration? = null
     private var sessionListener: ListenerRegistration? = null
+    private var onlineVisible = false
+    private var fleetReadJob: Job? = null
     private var acceptedMatchVersion = -1L
     private var matchListener: ListenerRegistration? = null
     private var historyListener: ListenerRegistration? = null
@@ -100,18 +103,19 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     init { auth.addAuthStateListener(authListener) }
     fun showMessage(s: String) { message=s }
     fun clearMessage() { message=null }
-    fun setVibration(value: Boolean) { haptics=value; prefs.edit().putBoolean("haptics",value).apply() }
-    fun setAnimations(value: Boolean) { animationsEnabled=value; prefs.edit().putBoolean("animations",value).apply() }
+    fun setVibration(value: Boolean) { haptics=value; prefs.edit { putBoolean("haptics",value) } }
+    fun setAnimations(value: Boolean) { animationsEnabled=value; prefs.edit { putBoolean("animations",value) } }
     private fun stopListeners() {
         profileListener?.remove();sessionListener?.remove();matchListener?.remove();historyListener?.remove()
         profileListener=null;sessionListener=null;matchListener=null;historyListener=null
-        botJob?.cancel(); historyJob?.cancel(); matchId=null
+        botJob?.cancel(); historyJob?.cancel(); fleetReadJob?.cancel(); matchId=null
     }
     private fun initAccount(user: String?) {
         generation++
         val gen=generation
         initJob?.cancel(); netJob?.cancel(); checkinJob?.cancel(); progressionJob?.cancel()
         stopListeners(); uid=user; busy=false
+        referralOnboarding=false; referralMessage=null
         checkin=Checkin(); checkinBusy=false; checkinError=false; progressionBusy=false; progressionError=false
         checkinReady=false; rewardedCheckinDay=-1; loginStreak=0; longestLoginStreak=0
         lastClockTime=0; seasons=emptyList(); missionBoard=null; missionReward=null; missionGrant=null; missionCache.clear()
@@ -185,10 +189,30 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         }
     }
 
+    fun pauseOnlineListeners() {
+        onlineVisible = false
+        sessionListener?.remove()
+        sessionListener = null
+        matchListener?.remove()
+        matchListener = null
+        fleetReadJob?.cancel()
+        fleetReadJob = null
+        match = match?.copy(cached = true)
+    }
+
+    fun resumeOnlineListeners() {
+        onlineVisible = true
+        if (sessionListener == null && page !in listOf(Page.Loading, Page.Login)) {
+            uid?.let { watchSession(it, generation) }
+        }
+        matchId?.takeIf { page == Page.Online }?.let(::watchMatch)
+    }
+
     private fun watchSession(user: String, gen: Int) {
+        if (!onlineVisible || sessionListener != null) return
         sessionListener = db.collection("onlineSessions").document(user)
             .addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
-                if (gen != generation) return@addSnapshotListener
+                if (gen != generation || !onlineVisible) return@addSnapshotListener
                 if (error != null) {
                     message = "Could not restore online play. Tap Play online to reconnect."
                     return@addSnapshotListener
@@ -233,7 +257,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     }
 
     fun dismissReferralOnboarding() {
-        auth.currentUser?.uid?.let { prefs.edit().putBoolean("referral_onboarding_$it", true).apply() }
+        auth.currentUser?.uid?.let { prefs.edit { putBoolean("referral_onboarding_$it", true) } }
         referralOnboarding = false
     }
 
@@ -269,7 +293,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         if(target!=Page.Online){
             val previous = match
             if (previous != null && previous.status != "active") {
-                uid?.let { prefs.edit().putString("dismissed_match_$it", previous.id).apply() }
+                uid?.let { prefs.edit { putString("dismissed_match_$it", previous.id) } }
             }
             matchListener?.remove();matchListener=null;matchId=null;match=null}
         if(target==Page.Practice) resetBot()
@@ -364,7 +388,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     private fun startWaiting(expiry: Long, game: GameKind) {
         val previous = match
         if (previous != null && previous.status != "active") {
-            uid?.let { prefs.edit().putString("dismissed_match_$it", previous.id).apply() }
+            uid?.let { prefs.edit { putString("dismissed_match_$it", previous.id) } }
         }
         botJob?.cancel()
         historyListener?.remove(); historyListener=null
@@ -415,9 +439,10 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         page = Page.Online
         waitingUntil = null
         matchError = false
+        if (!onlineVisible) return
 
         fun accept(data: Map<*, *>, cached: Boolean) {
-            if (matchId != id) return
+            if (matchId != id || !onlineVisible) return
             val incoming = (data["version"] as? Number)?.toLong() ?: return
             if (incoming < acceptedMatchVersion || incoming == acceptedMatchVersion && match?.cached == cached) return
             val battle = readOnlineBattle(id, data, cached) ?: return
@@ -427,8 +452,9 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
             selectedGame = battle.game
             val user = uid ?: return
             val side = if (user == battle.xUid) 0 else 1
-            if (battle.fleet?.ready?.getOrNull(side) == true && onlineFleetCells.isEmpty()) {
-                viewModelScope.launch {
+            if (!cached && battle.fleet?.ready?.getOrNull(side) == true && onlineFleetCells.isEmpty() &&
+                fleetReadJob?.isActive != true) {
+                fleetReadJob = viewModelScope.launch {
                     try {
                         val cells = repository.fleetCells(id, user)
                         if (matchId == id && uid == user) onlineFleetCells = cells
@@ -445,7 +471,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
                     matchError = true
                     match = match?.copy(cached = true)
                     message = "Match unavailable. Reconnect to continue."
-                } else if (snap != null && (match == null || !snap.metadata.isFromCache)) {
+                } else if (snap != null) {
                     snap.data?.let { accept(it, snap.metadata.isFromCache) }
                 }
             }
@@ -453,7 +479,9 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
             .getReference("authoritativeMatches").child(id)
         val listener = object : com.google.firebase.database.ValueEventListener {
             override fun onDataChange(snapshot: com.google.firebase.database.DataSnapshot) {
-                (snapshot.value as? Map<*, *>)?.let { accept(it, false) }
+                // RTDB does not identify cached snapshots. Firestore confirms connectivity.
+                val cached = match?.cached != false
+                (snapshot.value as? Map<*, *>)?.let { accept(it, cached) }
             }
             override fun onCancelled(error: com.google.firebase.database.DatabaseError) {
                 // Firestore remains subscribed if the mirror cannot be read.
@@ -558,7 +586,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     private fun syncCheckin(claim: Boolean) {
         val user = uid ?: return
         val gen = generation
-        if (checkinBusy || page == Page.Loading) return
+        if (checkinBusy || page == Page.Loading || !onlineVisible) return
         checkinBusy = true
         checkinError = false
         checkinJob = viewModelScope.launch {
@@ -574,8 +602,11 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
                 longestLoginStreak = number("longestLoginStreak").toInt()
                 checkinReady = true
                 if (result["awarded"] == true) rewardedCheckinDay = today.toEpochDay()
-                prefs.edit().putInt("daily_boot_$user", bootCount)
-                    .putLong("daily_time_$user", lastClockTime).putLong("daily_elapsed_$user", lastClockElapsed).apply()
+                prefs.edit {
+                    putInt("daily_boot_$user", bootCount)
+                    putLong("daily_time_$user", lastClockTime)
+                    putLong("daily_elapsed_$user", lastClockElapsed)
+                }
                 if (currentSeason?.id != TurnixCalendar.season(today)) {
                     try { currentSeason = progression.currentSeason(user, today) }
                     catch (error: CancellationException) { throw error }

@@ -1,11 +1,11 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.claimDailyCheckIn = exports.getDailyCheckIn = exports.checkInDay = void 0;
+exports.claimDailyCheckIn = exports.getDailyCheckIn = exports.checkInUser = exports.checkInDay = void 0;
 exports.nextStreak = nextStreak;
 exports.cycleReward = cycleReward;
-exports.checkInUser = checkInUser;
 exports.processCheckIn = processCheckIn;
 const firestore_1 = require("firebase-admin/firestore");
+const security_js_1 = require("./security.js");
 const https_1 = require("firebase-functions/v2/https");
 const calendar_js_1 = require("./calendar.js");
 Object.defineProperty(exports, "checkInDay", { enumerable: true, get: function () { return calendar_js_1.checkInDay; } });
@@ -18,12 +18,7 @@ function cycleReward(streak) {
     const cycle = (streak - 1) % 7 + 1;
     return { cycle, amount: cycle === 7 ? 10 : cycle };
 }
-function checkInUser(req) {
-    if (!req.auth || !req.app || req.auth.token.firebase.sign_in_provider !== 'google.com') {
-        throw new https_1.HttpsError('unauthenticated', 'Verified Google sign-in required');
-    }
-    return req.auth.uid;
-}
+exports.checkInUser = security_js_1.verifiedCaller;
 async function processCheckIn(db, uid, claim, now = Date.now()) {
     const today = (0, calendar_js_1.checkInDay)(now);
     const profile = db.doc(`users/${uid}`);
@@ -66,5 +61,5 @@ async function processCheckIn(db, uid, claim, now = Date.now()) {
             loginStreak: login.current, longestLoginStreak: login.longest };
     });
 }
-exports.getDailyCheckIn = (0, https_1.onCall)({ enforceAppCheck: true }, req => processCheckIn((0, firestore_1.getFirestore)(), checkInUser(req), false));
-exports.claimDailyCheckIn = (0, https_1.onCall)({ enforceAppCheck: true }, req => processCheckIn((0, firestore_1.getFirestore)(), checkInUser(req), true));
+exports.getDailyCheckIn = (0, https_1.onCall)(security_js_1.callableOptions, async (req) => processCheckIn((0, firestore_1.getFirestore)(), await (0, security_js_1.guardedCaller)(req, 'economy'), false));
+exports.claimDailyCheckIn = (0, https_1.onCall)(security_js_1.callableOptions, async (req) => processCheckIn((0, firestore_1.getFirestore)(), await (0, security_js_1.guardedCaller)(req, 'economy'), true));

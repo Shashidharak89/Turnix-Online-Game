@@ -42,9 +42,11 @@ test('referral lifecycle, concurrency and manual reward gate', {skip: !process.e
     await assert.rejects(reviewReferral(db,'admin','newbie','credit'), {code:'failed-precondition'});
     await db.doc('users/inviter').set({coins:0});
     await db.doc('referralConfig/rewards').set({manualPayoutsEnabled:true});
+    await assert.rejects(reviewReferral(db,'admin','newbie','credit'), {code:'failed-precondition'});
+    process.env.TURNIX_ENABLE_REFERRAL_CREDIT = 'true';
     await Promise.all(['admin','second-admin'].map(admin => reviewReferral(db,admin,'newbie','credit')));
     assert.equal((await db.doc('users/inviter').get()).get('coins'), 50);
     assert.equal((await db.doc('users/inviter/coinTransactions/referral-newbie').get()).get('amount'), 50);
     assert.equal((await record.get()).get('status'), 'rewarded');
-  } finally { await deleteApp(app); }
+  } finally { delete process.env.TURNIX_ENABLE_REFERRAL_CREDIT; await deleteApp(app); }
 });

@@ -3,6 +3,7 @@ package com.shashidharak.turnix
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.functions.FirebaseFunctions
 import com.google.firebase.functions.FirebaseFunctionsException
 import java.util.concurrent.TimeUnit
@@ -26,6 +27,12 @@ class TurnixRepository(private val db: FirebaseFirestore) {
             "photoUrl" to (claims["picture"] ?: "")
         )
         val ref = user(account.uid)
+        val cached = try { ref.get(com.google.firebase.firestore.Source.CACHE).await() }
+            catch (error: FirebaseFirestoreException) {
+                if (error.code != FirebaseFirestoreException.Code.UNAVAILABLE) throw error
+                null
+            }
+        if (cached?.exists() == true && identity.all { (key, value) -> cached.get(key) == value }) return
         db.runTransaction { tx ->
             val profile = tx.get(ref)
             if (!profile.exists()) {

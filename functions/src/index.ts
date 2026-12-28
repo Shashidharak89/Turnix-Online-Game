@@ -1,5 +1,6 @@
+import {callableOptions, guardedCaller} from './security.js';
 import {initializeApp} from 'firebase-admin/app';
-import {FieldValue, getFirestore} from 'firebase-admin/firestore';
+import {FieldValue, Timestamp as FirebaseTimestamp, getFirestore} from 'firebase-admin/firestore';
 import {onCall, HttpsError} from 'firebase-functions/v2/https';
 import {setGlobalOptions} from 'firebase-functions/v2';
 import {settleReward} from './rewards.js';
@@ -9,8 +10,6 @@ import {games, replay, submitMove, validFleet, InvalidMove, type Game, type Move
 initializeApp();
 setGlobalOptions({region:'us-central1', minInstances:0, maxInstances:5, memory:'256MiB', timeoutSeconds:30});
 const db=getFirestore();
-const rtdb=getDatabase();
-const requireUser=(uid:string|undefined, app?:unknown)=>{if(!uid) throw new HttpsError('unauthenticated','Sign in required'); if(!app) throw new HttpsError('failed-precondition','App Check required'); return uid;};
 export {claimMissionReward, refreshSeasonArchive} from './progression.js';
 export {getDailyCheckIn, claimDailyCheckIn} from './checkin.js';
 export {getReferralCode, attachReferral, administerReferral, getReferralHistory} from './referrals.js';
@@ -18,7 +17,7 @@ export {getReferralCode, attachReferral, administerReferral, getReferralHistory}
 const sessions = db.collection('onlineSessions');
 const matches = db.collection('onlineMatches');
 const fleets = db.collection('onlineFleets');
-const callable = {enforceAppCheck: true};
+const callable = callableOptions;
 function initialState(game: Game, players: [string, string]) {
   const {shots, hits, ...state} = replay(game, players, []);
   return state;
@@ -32,10 +31,7 @@ function matchId(value: unknown): string {
 }
 
 export const createOnlineMatch = onCall(callable, async req => {
-  const uid = requireUser(req.auth?.uid, req.app);
-  if (req.auth?.token.firebase.sign_in_provider !== 'google.com') {
-    throw new HttpsError('permission-denied', 'Google sign-in required');
-  }
+  const uid = await guardedCaller(req, 'matchmaking');
   const game = (req.data?.game === 'tic_tac_toe' ? 'ticTacToe' : req.data?.game) as Game;
   if (!games.includes(game)) throw new HttpsError('invalid-argument', 'Unsupported game');
   const queue = db.doc(`onlineQueues/${game}`);
@@ -76,13 +72,14 @@ export const createOnlineMatch = onCall(callable, async req => {
     }
     const expiry = now + 60_000;
     tx.set(queue, {uid, expiresAt: expiry});
-    tx.set(sessions.doc(uid), {state: 'waiting', game, expiresAt: expiry});
+    tx.set(sessions.doc(uid), {state: 'waiting', game, expiresAt: expiry,
+      purgeAfter: FirebaseTimestamp.fromMillis(expiry + 86_400_000)});
     return {state: 'waiting', expiresAt: expiry};
   });
 });
 
 export const cancelOnlineSearch = onCall(callable, async req => {
-  const uid = requireUser(req.auth?.uid, req.app);
+  const uid = await guardedCaller(req, 'matchmaking');
   return db.runTransaction(async tx => {
     const own = await tx.get(sessions.doc(uid));
     if (own.get('state') === 'matched') return {state: 'matched', matchId: own.get('matchId')};
@@ -102,7 +99,7 @@ function participant(snap: FirebaseFirestore.DocumentSnapshot, uid: string): [st
 }
 
 export const placeOnlineFleet = onCall(callable, async req => {
-  const uid = requireUser(req.auth?.uid, req.app);
+  const uid = await guardedCaller(req, 'gameplay');
   const id = matchId(req.data?.matchId);
   const cells: unknown = req.data?.cells;
   if (!Array.isArray(cells) || cells.length !== 4) throw new HttpsError('invalid-argument', 'Invalid fleet');
@@ -128,10 +125,11 @@ export const placeOnlineFleet = onCall(callable, async req => {
 });
 
 export const submitOnlineMove = onCall(callable, async req => {
-  const uid = requireUser(req.auth?.uid, req.app);
+  const uid = await guardedCaller(req, 'gameplay');
   const id = matchId(req.data?.matchId);
   const {action, sequence} = req.data ?? {};
-  if (!Number.isSafeInteger(action) || !Number.isSafeInteger(sequence)) {
+  if (!Number.isSafeInteger(action) || action < 0 || action > 15 ||
+      !Number.isSafeInteger(sequence) || sequence < 1 || sequence > 32) {
     throw new HttpsError('invalid-argument', 'Invalid move');
   }
   const completedAt = Date.now();
@@ -176,7 +174,7 @@ async function readLayouts(tx: FirebaseFirestore.Transaction, id: string, game: 
 }
 
 export const onOnlineMatchFinalized = onCall(callable, async req => {
-  const uid = requireUser(req.auth?.uid, req.app);
+  const uid = await guardedCaller(req, 'economy');
   const id = matchId(req.data?.matchId);
   return db.runTransaction(async tx => {
     const match = await tx.get(matches.doc(id));
@@ -187,7 +185,8 @@ export const onOnlineMatchFinalized = onCall(callable, async req => {
     const layouts = await readLayouts(tx, id, match.get('game'), players);
     try {
       const recordedAt = match.get('completedAt');
-      const reward = await settleReward(tx, match, uid, match.get('moves'), layouts, recordedAt?.toMillis());
+      if (!recordedAt) throw new HttpsError('failed-precondition', 'Missing completion timestamp');
+      const reward = await settleReward(tx, match, uid, match.get('moves'), layouts, recordedAt.toMillis());
       if (!match.get('reward')) tx.update(match.ref, {version: match.get('version') + 1});
       return {amount: reward.winnerUid === uid ? reward.amount : 0};
     } catch (error) {
@@ -198,7 +197,7 @@ export const onOnlineMatchFinalized = onCall(callable, async req => {
 });
 
 export const leaveOnlineMatch = onCall(callable, async req => {
-  const uid = requireUser(req.auth?.uid, req.app);
+  const uid = await guardedCaller(req, 'matchmaking');
   const id = matchId(req.data?.matchId);
   await db.runTransaction(async tx => {
     const match = await tx.get(matches.doc(id));
@@ -215,7 +214,7 @@ export const mirrorOnlineMatch = onDocumentWritten({document: 'onlineMatches/{id
   if (!match?.exists) return;
   const {game, playerIds, names, status, ready, gameState, version, deadlineMs, reward} = match.data()!;
   const members = Object.fromEntries(playerIds.map((uid: string) => [uid, true]));
-  await rtdb.ref(`authoritativeMatches/${event.params.id}`).transaction(current =>
+  await getDatabase().ref(`authoritativeMatches/${event.params.id}`).transaction(current =>
     current && current.version >= version ? undefined :
       {game, playerIds, members, names, status, ready, gameState, version, deadlineMs, reward: reward ?? null});
 });

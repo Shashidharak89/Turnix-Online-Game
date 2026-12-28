@@ -28,6 +28,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        vm.resumeOnlineListeners()
+    }
+
+    override fun onStop() {
+        vm.pauseOnlineListeners()
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         vm.onForeground()

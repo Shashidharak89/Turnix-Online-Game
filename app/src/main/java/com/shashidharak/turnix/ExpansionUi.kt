@@ -40,10 +40,16 @@ import kotlinx.coroutines.withContext
 import java.net.URI
 import java.time.LocalDate
 
+private val avatarCache = object : android.util.LruCache<String, ImageBitmap>(2 * 1024 * 1024) {
+    override fun sizeOf(key: String, value: ImageBitmap): Int = value.width * value.height * 4
+}
+
 @Composable
 internal fun AccountAvatar(profile: Profile, size: Int, description: String? = null) {
     val photo by produceState<ImageBitmap?>(null, profile.photoUrl) {
-        value = null
+        val key = profile.photoUrl
+        value = avatarCache.get(key)
+        if (value != null) return@produceState
         value = withContext(Dispatchers.IO) {
             runCatching {
                 val url = URI(profile.photoUrl)
@@ -69,7 +75,10 @@ internal fun AccountAvatar(profile: Profile, size: Int, description: String? = n
                     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
                     if (options.outWidth !in 1..1024 || options.outHeight !in 1..1024) return@runCatching null
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                    val sample = Integer.highestOneBit((maxOf(options.outWidth,options.outHeight) / 128).coerceAtLeast(1))
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
+                        BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
+                        ?.also { avatarCache.put(key,it) }
                 } finally {
                     connection.disconnect()
                 }

@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.core.net.toUri
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -41,7 +42,7 @@ private suspend fun installReferral(context: Context): String? = withTimeoutOrNu
             client.startConnection(object : InstallReferrerStateListener {
                 override fun onInstallReferrerSetupFinished(response: Int) {
                     val code = if (response == InstallReferrerClient.InstallReferrerResponse.OK) runCatching {
-                        Uri.parse("https://turnix.invalid/?${client.installReferrer.installReferrer}")
+                        "https://turnix.invalid/?${client.installReferrer.installReferrer}".toUri()
                             .getQueryParameter("referral")?.uppercase()?.takeIf { it.matches(Regex("[A-Z0-9]{8,12}")) }
                     }.getOrNull() else null
                     complete(code)

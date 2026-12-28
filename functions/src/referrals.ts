@@ -1,18 +1,12 @@
 import {randomBytes} from 'node:crypto';
 import {getAuth} from 'firebase-admin/auth';
 import {FieldValue, getFirestore, type Firestore, type Transaction} from 'firebase-admin/firestore';
-import {onCall, HttpsError, type CallableRequest} from 'firebase-functions/v2/https';
+import {callableOptions, guardedCaller, verifiedCaller} from './security.js';
+import {onCall, HttpsError} from 'firebase-functions/v2/https';
 import {leaderboardPeriods} from './leaderboard.js';
 
-const options = {enforceAppCheck: true, region: 'us-central1', minInstances: 0, maxInstances: 5};
+const options = callableOptions;
 const day = 86_400_000;
-function user(req: CallableRequest): string {
-  if (!req.auth || !req.app || req.auth.token.firebase.sign_in_provider !== 'google.com') {
-    throw new HttpsError('unauthenticated', 'Verified Google sign-in required');
-  }
-  return req.auth.uid;
-}
-
 export async function referralCode(db: Firestore, uid: string, generate = () => randomBytes(6).toString('hex').toUpperCase()) {
   const account = db.doc(`referralAccounts/${uid}`);
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -32,7 +26,7 @@ export async function referralCode(db: Firestore, uid: string, generate = () => 
 }
 
 export const getReferralCode = onCall(options, async req => {
-  const uid = user(req);
+  const uid = await guardedCaller(req,'referrals');
   return {code: await referralCode(getFirestore(), uid)};
 });
 
@@ -67,7 +61,7 @@ export async function attribute(db: Firestore, uid: string, code: string, create
 }
 
 export const attachReferral = onCall(options, async req => {
-  const uid = user(req);
+  const uid = await guardedCaller(req,'referrals');
   const record = await getAuth().getUser(uid);
   const code = typeof req.data?.code === 'string' ? req.data.code.trim().toUpperCase() : '';
   return attribute(getFirestore(), uid, code, Date.parse(record.metadata.creationTime), Date.now());
@@ -123,7 +117,7 @@ export async function reviewReferral(db: Firestore, admin: string, id: string, a
       if (data.status === 'rewarded') return {status:'rewarded'};
       if (data.status !== 'approved') throw new HttpsError('failed-precondition', 'Approval required');
       const config = await tx.get(db.doc('referralConfig/rewards'));
-      if (config.get('manualPayoutsEnabled') !== true) throw new HttpsError('failed-precondition', 'Referral payouts are disabled');
+      if (process.env.TURNIX_ENABLE_REFERRAL_CREDIT !== 'true' || config.get('manualPayoutsEnabled') !== true) throw new HttpsError('failed-precondition', 'Referral payouts are disabled');
       const coins = config.get('amount') ?? 50;
       if (!Number.isSafeInteger(coins) || coins < 1 || coins > 1000) throw new HttpsError('failed-precondition','Invalid reward configuration');
       const wallet = db.doc(`users/${data.referrerUid}`);
@@ -145,13 +139,16 @@ export async function reviewReferral(db: Firestore, admin: string, id: string, a
 }
 
 export const administerReferral = onCall(options, async req => {
-  const admin = user(req);
+  const admin = verifiedCaller(req);
   requireReferralAdmin(req.auth?.token.referralAdmin);
+  const account = await getAuth().getUser(admin);
+  requireReferralAdmin(!account.disabled && account.customClaims?.referralAdmin === true);
+  await guardedCaller(req,'referrals');
   return reviewReferral(getFirestore(), admin, String(req.data?.id ?? ''), String(req.data?.action ?? ''));
 });
 
 export const getReferralHistory = onCall(options, async req => {
-  const uid = user(req);
+  const uid = await guardedCaller(req,'referrals');
   const db = getFirestore();
   const cursor = req.data?.after;
   if (cursor != null && (typeof cursor !== 'string' || !/^[^/]{1,128}$/.test(cursor))) {
