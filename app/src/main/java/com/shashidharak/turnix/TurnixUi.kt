@@ -75,6 +75,7 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
     var loginBusy by remember { mutableStateOf(false) }
     var returnPage by rememberSaveable { mutableStateOf(Page.Home) }
     val page = vm.page
+    val rankingsCache = remember(vm.uid) { mutableMapOf<String, RankingPage>() }
     val battle = vm.match
     val systemAnimatorEnabled = rememberSystemAnimatorEnabled()
     val appResumed = rememberIsAppResumed()
@@ -145,7 +146,9 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
             ) { padding ->
                 val scroll = key(page) { rememberScrollState() }
                 Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
-                    Column(
+                    if (page == Page.Leaderboard) {
+                        vm.uid?.let { LeaderboardScreen(it, vm::estimatedServerTime, rankingsCache) }
+                    } else Column(
                         Modifier.widthIn(max = 520.dp).fillMaxWidth().fillMaxHeight()
                             .verticalScroll(scroll).padding(horizontal = 20.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -181,6 +184,7 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
                                     Action("Sign out", { scope.launch { signOut() } }, kind = ButtonKind.Danger)
                                 } else Loading("Preparing your account…")
                             }
+                            Page.Leaderboard -> Unit
                             Page.Home -> Home(vm, ::navigate)
                             Page.GameSelection -> GameSelection(vm.selectedGame, vm.busy, { vm.findMatch() }) { vm.go(Page.Practice) }
                             Page.Queue -> Queue(vm)
@@ -252,6 +256,7 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
 private fun Header(page: Page, battle: Battle?, game: GameKind, profile: Profile, back: () -> Unit,
                    account: () -> Unit, wallet: () -> Unit) {
     val title = when (page) {
+        Page.Leaderboard -> "Leaderboard"
         Page.Home -> "Turnix"
         Page.GameSelection -> game.title
         Page.Queue -> "Online battle"
@@ -375,6 +380,7 @@ private fun Home(vm: TurnixViewModel, navigate: (Page) -> Unit) {
             }
         }
     }
+    MenuRow("Leaderboard", enabled = !vm.busy) { navigate(Page.Leaderboard) }
     Text("All games", fontSize = 21.sp, fontWeight = FontWeight.Bold)
     GameKind.entries.chunked(2).forEach { pair ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -798,6 +804,7 @@ private fun AccountMenu(profile: Profile, enabled: Boolean, close: () -> Unit,
                     MenuRow("Missions", R.drawable.turnix_history_tab, enabled) { navigate(Page.Missions) }
                     MenuRow("Season & Medals", R.drawable.turnix_medal_gold, enabled) { navigate(Page.Season) }
                     MenuRow("Settings", R.drawable.turnix_menu_3, enabled) { navigate(Page.Settings) }
+                    MenuRow("Leaderboard", enabled = enabled) { navigate(Page.Leaderboard) }
                     MenuRow("About Turnix", R.drawable.turnix_menu_4, enabled) { navigate(Page.About) }
                     Spacer(Modifier.weight(1f))
                     Action("Sign out", signOut, enabled, ButtonKind.Danger)

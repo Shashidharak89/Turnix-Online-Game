@@ -1,4 +1,5 @@
 import {FieldValue, type DocumentSnapshot, type Transaction} from 'firebase-admin/firestore';
+import {recordLeaderboardWin} from './leaderboard.js';
 import {HttpsError} from 'firebase-functions/v2/https';
 import {replay, type Game, type Move, type Fleets} from './games.js';
 
@@ -14,7 +15,7 @@ export function verifiedResult(match: DocumentSnapshot, uid: string, moves: read
 }
 
 export async function settleReward(
-  tx: Transaction, match: DocumentSnapshot, uid: string, moves: readonly Move[], layouts?: Fleets,
+  tx: Transaction, match: DocumentSnapshot, uid: string, moves: readonly Move[], layouts?: Fleets, completedAt = Date.now(),
 ) {
   const state = verifiedResult(match, uid, moves, layouts);
   const winner = state.winnerUid;
@@ -26,6 +27,7 @@ export async function settleReward(
     const ledger = wallet.collection('coinTransactions').doc(`online-${match.id}`);
     const profile = await tx.get(wallet);
     if (!profile.exists) throw new HttpsError('failed-precondition', 'Winner wallet unavailable');
+    await recordLeaderboardWin(tx, match.ref.firestore, match.get('playerIds'), winner, profile, completedAt);
     tx.create(ledger, {
       type: 'online_win', amount: reward.amount, matchId: match.id,
       gameId: match.get('game') === 'ticTacToe' ? 'tic_tac_toe' : match.get('game'),

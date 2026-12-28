@@ -20,7 +20,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
-enum class Page { Login, Loading, Home, GameSelection, Queue, Online, Practice, Coins, History, Profile, Settings, Privacy, About, Checkin, Streak, Missions, Season, Medals, Calendar, MissionReward }
+enum class Page { Leaderboard, Login, Loading, Home, GameSelection, Queue, Online, Practice, Coins, History, Profile, Settings, Privacy, About, Checkin, Streak, Missions, Season, Medals, Calendar, MissionReward }
 
 class TurnixViewModel(app: Application): AndroidViewModel(app) {
     private val auth = FirebaseAuth.getInstance()

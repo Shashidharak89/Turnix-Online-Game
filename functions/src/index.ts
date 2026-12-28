@@ -12,7 +12,6 @@ const db=getFirestore();
 const rtdb=getDatabase();
 const requireUser=(uid:string|undefined, app?:unknown)=>{if(!uid) throw new HttpsError('unauthenticated','Sign in required'); if(!app) throw new HttpsError('failed-precondition','App Check required'); return uid;};
 const rate=async(uid:string,key:string,limit=12)=>{const ref=db.doc(`rateLimits/${uid}_${key}`); await db.runTransaction(async tx=>{const s=await tx.get(ref);const now=Date.now();const d=s.data();if(d&&now-d.startedAt<60000&&d.count>=limit) throw new HttpsError('resource-exhausted','Try again later');tx.set(ref,{startedAt:d&&now-d.startedAt<60000?d.startedAt:now,count:d&&now-d.startedAt<60000?d.count+1:1});});};
-export const getLeaderboard=onCall({enforceAppCheck:true},async req=>{const uid=requireUser(req.auth?.uid,req.app);const period=String(req.data?.period??'today');if(!['today','week','quarter','all'].includes(period))throw new HttpsError('invalid-argument','Invalid period');await rate(uid,'leaderboard',30);const snap=await db.collection('leaderboards').doc(period).collection('players').orderBy('wins','desc').orderBy('uid').limit(50).get();const rows=snap.docs.map(d=>({uid:d.id,wins:d.get('wins')??0,name:d.get('displayName')??'Turnix player',photoUrl:d.get('photoUrl')??null}));return {rows,hasMore:snap.size===50};});
 export const attachReferral=onCall({enforceAppCheck:true},async req=>{const uid=requireUser(req.auth?.uid,req.app);const code=String(req.data?.code??'').trim().toUpperCase();if(!/^[A-Z0-9]{8}$/.test(code))throw new HttpsError('invalid-argument','Invalid referral code');await rate(uid,'referral',5);const codeSnap=await db.doc(`referralCodes/${code}`).get();if(!codeSnap.exists)throw new HttpsError('not-found','Referral code not found');const referrer=codeSnap.get('uid');if(referrer===uid)throw new HttpsError('failed-precondition','You cannot refer yourself');await db.runTransaction(async tx=>{const ref=db.doc(`referrals/${uid}`);const old=await tx.get(ref);if(old.exists)throw new HttpsError('already-exists','Referral attribution is already set');tx.create(ref,{referredUid:uid,referrerUid:referrer,status:'pending',qualifyingWins:0,createdAt:FieldValue.serverTimestamp()});});return {attached:true};});
 const sessions = db.collection('onlineSessions');
 const matches = db.collection('onlineMatches');
@@ -133,6 +132,7 @@ export const submitOnlineMove = onCall(callable, async req => {
   if (!Number.isSafeInteger(action) || !Number.isSafeInteger(sequence)) {
     throw new HttpsError('invalid-argument', 'Invalid move');
   }
+  const completedAt = Date.now();
   return db.runTransaction(async tx => {
     const match = await tx.get(matches.doc(id));
     const players = participant(match, uid);
@@ -150,9 +150,10 @@ export const submitOnlineMove = onCall(callable, async req => {
       const gameState = {...publicState, recent: moves.slice(-4).map(move => move.action),
         shotsX: Object.fromEntries(shots[0].map(cell => [cell, hits[0].includes(cell) ? 2 : 1])),
         shotsO: Object.fromEntries(shots[1].map(cell => [cell, hits[1].includes(cell) ? 2 : 1]))};
-      if (state.ended && match.get('protocolVersion') === 1) await settleReward(tx, match, uid, moves, layouts);
+      if (state.ended && match.get('protocolVersion') === 1) await settleReward(tx, match, uid, moves, layouts, completedAt);
       tx.update(match.ref, {moves, gameState, version: match.get('version') + 1,
-        deadlineMs: Date.now() + 30_000, status: state.winnerUid ? 'won' : state.ended ? 'draw' : 'active'});
+        deadlineMs: Date.now() + 30_000, ...(state.ended ? {completedAt: FieldValue.serverTimestamp()} : {}),
+        status: state.winnerUid ? 'won' : state.ended ? 'draw' : 'active'});
       return gameState;
     } catch (error) {
       if (error instanceof InvalidMove) throw new HttpsError('failed-precondition', error.message);
@@ -183,7 +184,8 @@ export const onOnlineMatchFinalized = onCall(callable, async req => {
     }
     const layouts = await readLayouts(tx, id, match.get('game'), players);
     try {
-      const reward = await settleReward(tx, match, uid, match.get('moves'), layouts);
+      const recordedAt = match.get('completedAt');
+      const reward = await settleReward(tx, match, uid, match.get('moves'), layouts, recordedAt?.toMillis());
       if (!match.get('reward')) tx.update(match.ref, {version: match.get('version') + 1});
       return {amount: reward.winnerUid === uid ? reward.amount : 0};
     } catch (error) {

@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.verifiedResult = verifiedResult;
 exports.settleReward = settleReward;
 const firestore_1 = require("firebase-admin/firestore");
+const leaderboard_js_1 = require("./leaderboard.js");
 const https_1 = require("firebase-functions/v2/https");
 const games_js_1 = require("./games.js");
 function verifiedResult(match, uid, moves, layouts) {
@@ -17,7 +18,7 @@ function verifiedResult(match, uid, moves, layouts) {
         throw new https_1.HttpsError('failed-precondition', 'Match is incomplete');
     return state;
 }
-async function settleReward(tx, match, uid, moves, layouts) {
+async function settleReward(tx, match, uid, moves, layouts, completedAt = Date.now()) {
     const state = verifiedResult(match, uid, moves, layouts);
     const winner = state.winnerUid;
     const previous = match.get('reward');
@@ -30,6 +31,7 @@ async function settleReward(tx, match, uid, moves, layouts) {
         const profile = await tx.get(wallet);
         if (!profile.exists)
             throw new https_1.HttpsError('failed-precondition', 'Winner wallet unavailable');
+        await (0, leaderboard_js_1.recordLeaderboardWin)(tx, match.ref.firestore, match.get('playerIds'), winner, profile, completedAt);
         tx.create(ledger, {
             type: 'online_win', amount: reward.amount, matchId: match.id,
             gameId: match.get('game') === 'ticTacToe' ? 'tic_tac_toe' : match.get('game'),

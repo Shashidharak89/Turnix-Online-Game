@@ -13,10 +13,15 @@ test('only the server can award coins or modify an authoritative result', async 
     await env.withSecurityRulesDisabled(async context => {
       const db = context.firestore();
       await setDoc(doc(db,'users',user), {coins:10});
+      await setDoc(doc(db,'leaderboards','all','players',user), {uid:user,wins:1});
       await setDoc(doc(db,'onlineMatches',match), {playerIds:[user,'other'], status:'active'});
     });
     const db = env.authenticatedContext(user,{firebase:{sign_in_provider:'google.com'}}).firestore();
     await assertSucceeds(getDoc(doc(db,'onlineMatches',match)));
+    const ranked = doc(db,'leaderboards','all','players',user);
+    await assertSucceeds(getDoc(ranked));
+    await assertFails(updateDoc(ranked,{wins:increment(1)}));
+    await assertFails(setDoc(doc(db,'leaderboards','week-test','players',user),{uid:user,wins:1}));
     await assertFails(updateDoc(doc(db,'onlineMatches',match), {status:'won', reward:{winnerUid:user, amount:10}}));
     await assertFails(updateDoc(doc(db,'users',user), {coins:increment(10)}));
     await assertFails(updateDoc(doc(db,'users',user), {verifiedOnlineWins:increment(1)}));

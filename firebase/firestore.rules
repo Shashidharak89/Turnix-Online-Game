@@ -612,6 +612,9 @@ service cloud.firestore {
         && a.phase == 'setup' && !a.ready[side] && b.ready[side] && b.updatedAt == request.time
         && d == {'cells':d.cells} && validFleet(d.cells);
     }
+    match /leaderboards/{period}/players/{uid} {
+      allow get, list: if google();
+    }
     match /onlineSessions/{uid} {
       allow get: if owner(uid);
     }

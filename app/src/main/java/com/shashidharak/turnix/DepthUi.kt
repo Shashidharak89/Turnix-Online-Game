@@ -51,6 +51,13 @@ internal fun SkeletonScreen(kind: String) {
         phase
     } else 0f
     when (kind) {
+        "leaderboard" -> {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                repeat(3) { SkeletonBar(140.dp, p, Modifier.weight(1f)) }
+            }
+            Spacer(Modifier.height(14.dp))
+            repeat(4) { SkeletonBar(60.dp, p); Spacer(Modifier.height(8.dp)) }
+        }
         "history" -> {
             SkeletonBar(74.dp, p)
             Spacer(Modifier.height(14.dp))

@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.mirrorOnlineMatch = exports.leaveOnlineMatch = exports.onOnlineMatchFinalized = exports.submitOnlineMove = exports.placeOnlineFleet = exports.cancelOnlineSearch = exports.createOnlineMatch = exports.attachReferral = exports.getLeaderboard = void 0;
+exports.mirrorOnlineMatch = exports.leaveOnlineMatch = exports.onOnlineMatchFinalized = exports.submitOnlineMove = exports.placeOnlineFleet = exports.cancelOnlineSearch = exports.createOnlineMatch = exports.attachReferral = void 0;
 const app_1 = require("firebase-admin/app");
 const firestore_1 = require("firebase-admin/firestore");
 const https_1 = require("firebase-functions/v2/https");
@@ -18,8 +18,6 @@ const requireUser = (uid, app) => { if (!uid)
     throw new https_1.HttpsError('failed-precondition', 'App Check required'); return uid; };
 const rate = async (uid, key, limit = 12) => { const ref = db.doc(`rateLimits/${uid}_${key}`); await db.runTransaction(async (tx) => { const s = await tx.get(ref); const now = Date.now(); const d = s.data(); if (d && now - d.startedAt < 60000 && d.count >= limit)
     throw new https_1.HttpsError('resource-exhausted', 'Try again later'); tx.set(ref, { startedAt: d && now - d.startedAt < 60000 ? d.startedAt : now, count: d && now - d.startedAt < 60000 ? d.count + 1 : 1 }); }); };
-exports.getLeaderboard = (0, https_1.onCall)({ enforceAppCheck: true }, async (req) => { const uid = requireUser(req.auth?.uid, req.app); const period = String(req.data?.period ?? 'today'); if (!['today', 'week', 'quarter', 'all'].includes(period))
-    throw new https_1.HttpsError('invalid-argument', 'Invalid period'); await rate(uid, 'leaderboard', 30); const snap = await db.collection('leaderboards').doc(period).collection('players').orderBy('wins', 'desc').orderBy('uid').limit(50).get(); const rows = snap.docs.map(d => ({ uid: d.id, wins: d.get('wins') ?? 0, name: d.get('displayName') ?? 'Turnix player', photoUrl: d.get('photoUrl') ?? null })); return { rows, hasMore: snap.size === 50 }; });
 exports.attachReferral = (0, https_1.onCall)({ enforceAppCheck: true }, async (req) => { const uid = requireUser(req.auth?.uid, req.app); const code = String(req.data?.code ?? '').trim().toUpperCase(); if (!/^[A-Z0-9]{8}$/.test(code))
     throw new https_1.HttpsError('invalid-argument', 'Invalid referral code'); await rate(uid, 'referral', 5); const codeSnap = await db.doc(`referralCodes/${code}`).get(); if (!codeSnap.exists)
     throw new https_1.HttpsError('not-found', 'Referral code not found'); const referrer = codeSnap.get('uid'); if (referrer === uid)
@@ -148,6 +146,7 @@ exports.submitOnlineMove = (0, https_1.onCall)(callable, async (req) => {
     if (!Number.isSafeInteger(action) || !Number.isSafeInteger(sequence)) {
         throw new https_1.HttpsError('invalid-argument', 'Invalid move');
     }
+    const completedAt = Date.now();
     return db.runTransaction(async (tx) => {
         const match = await tx.get(matches.doc(id));
         const players = participant(match, uid);
@@ -167,9 +166,10 @@ exports.submitOnlineMove = (0, https_1.onCall)(callable, async (req) => {
                 shotsX: Object.fromEntries(shots[0].map(cell => [cell, hits[0].includes(cell) ? 2 : 1])),
                 shotsO: Object.fromEntries(shots[1].map(cell => [cell, hits[1].includes(cell) ? 2 : 1])) };
             if (state.ended && match.get('protocolVersion') === 1)
-                await (0, rewards_js_1.settleReward)(tx, match, uid, moves, layouts);
+                await (0, rewards_js_1.settleReward)(tx, match, uid, moves, layouts, completedAt);
             tx.update(match.ref, { moves, gameState, version: match.get('version') + 1,
-                deadlineMs: Date.now() + 30_000, status: state.winnerUid ? 'won' : state.ended ? 'draw' : 'active' });
+                deadlineMs: Date.now() + 30_000, ...(state.ended ? { completedAt: firestore_1.FieldValue.serverTimestamp() } : {}),
+                status: state.winnerUid ? 'won' : state.ended ? 'draw' : 'active' });
             return gameState;
         }
         catch (error) {
@@ -202,7 +202,8 @@ exports.onOnlineMatchFinalized = (0, https_1.onCall)(callable, async (req) => {
         }
         const layouts = await readLayouts(tx, id, match.get('game'), players);
         try {
-            const reward = await (0, rewards_js_1.settleReward)(tx, match, uid, match.get('moves'), layouts);
+            const recordedAt = match.get('completedAt');
+            const reward = await (0, rewards_js_1.settleReward)(tx, match, uid, match.get('moves'), layouts, recordedAt?.toMillis());
             if (!match.get('reward'))
                 tx.update(match.ref, { version: match.get('version') + 1 });
             return { amount: reward.winnerUid === uid ? reward.amount : 0 };

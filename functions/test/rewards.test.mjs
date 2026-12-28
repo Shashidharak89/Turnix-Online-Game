@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {initializeApp} from 'firebase-admin/app';
 import {getFirestore} from 'firebase-admin/firestore';
+import {leaderboardPeriods} from '../lib/leaderboard.js';
 import {verifiedResult, settleReward} from '../lib/rewards.js';
 
 const players = ['reward-alice', 'reward-bob'];
@@ -34,9 +35,10 @@ test('emulator concurrently settles exactly one reward and never creates a draw 
     const wallet = db.doc(`users/${players[0]}`);
     await wallet.set({coins:12});
     await match.set(data);
+    const completedAt = Date.parse("2026-03-31T18:30:00Z");
     const settle = (ref, uid) => db.runTransaction(async tx => {
       const snap = await tx.get(ref);
-      return settleReward(tx, snap, uid, snap.get('moves'));
+      return settleReward(tx, snap, uid, snap.get('moves'), undefined, completedAt);
     });
     await Promise.all(players.map(uid => settle(match, uid)));
     await settle(match, players[0]);
@@ -44,8 +46,14 @@ test('emulator concurrently settles exactly one reward and never creates a draw 
     assert.equal((await wallet.get()).get('verifiedOnlineWins'), 1);
     assert.equal((await wallet.collection('coinTransactions').doc(`online-${match.id}`).get()).get('amount'), 10);
     assert.deepEqual((await match.get()).get('reward'), {winnerUid:players[0], amount:10});
+    for (const period of Object.values(leaderboardPeriods(completedAt))) {
+      const entry = await db.doc(`leaderboards/${period}/players/${players[0]}`).get();
+      assert.equal(entry.get('wins'), 1);
+      assert.equal((await db.doc(`leaderboards/${period}/players/${players[1]}`).get()).exists, false);
+    }
     const drawnMatch = db.collection('onlineMatches').doc();
     await drawnMatch.set({...data, status:'draw', moves:draw});
     assert.deepEqual(await settle(drawnMatch, players[0]), {winnerUid:null, amount:0});
     assert.equal((await wallet.collection('coinTransactions').doc(`online-${drawnMatch.id}`).get()).exists, false);
+    assert.equal((await db.doc(`leaderboards/all/players/${players[0]}`).get()).get('wins'), 1);
   });

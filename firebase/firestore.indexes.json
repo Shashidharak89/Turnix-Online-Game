@@ -1,1 +1,13 @@
-{"indexes":[],"fieldOverrides":[]}
+{
+  "indexes": [
+    {
+      "collectionGroup": "players",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "wins", "order": "DESCENDING"},
+        {"fieldPath": "uid", "order": "ASCENDING"}
+      ]
+    }
+  ],
+  "fieldOverrides": []
+}
