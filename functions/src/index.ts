@@ -8,7 +8,7 @@ import {getDatabase} from 'firebase-admin/database';
 import {onDocumentWritten} from 'firebase-functions/v2/firestore';
 import {games, replay, submitMove, validFleet, InvalidMove, type Game, type Move, type Fleets} from './games.js';
 initializeApp();
-setGlobalOptions({region:'us-central1', minInstances:0, maxInstances:5, memory:'256MiB', timeoutSeconds:30});
+setGlobalOptions({region:'asia-southeast1', minInstances:0, maxInstances:5, memory:'256MiB', timeoutSeconds:30});
 const db=getFirestore();
 export {claimMissionReward, refreshSeasonArchive} from './progression.js';
 export {getDailyCheckIn, claimDailyCheckIn} from './checkin.js';

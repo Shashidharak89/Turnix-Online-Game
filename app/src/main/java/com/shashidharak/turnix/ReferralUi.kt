@@ -27,7 +27,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
 internal suspend fun referralCall(name: String, args: Map<String, String> = emptyMap()): Map<*, *> =
-    FirebaseFunctions.getInstance("us-central1").getHttpsCallable(name)
+    FirebaseFunctions.getInstance("asia-southeast1").getHttpsCallable(name)
         .withTimeout(20, TimeUnit.SECONDS).call(args).await().data as Map<*, *>
 
 private suspend fun installReferral(context: Context): String? = withTimeoutOrNull(4_000) {

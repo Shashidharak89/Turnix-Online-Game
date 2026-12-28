@@ -1,6 +1,6 @@
 # Turnix pre-production guide
 
-Production project ID from the Android configuration is `turnix-battle`. Package ID is `com.shashidharak.turnix`. The Realtime Database is in `asia-southeast1`. Existing Android callables use `us-central1`. Verify the actual Firestore location and Eventarc compatibility before staging the mirror. Changing callable region requires a coordinated Android release.
+Production project ID from the Android configuration is `turnix-battle`. Package ID is `com.shashidharak.turnix`. Firestore and Realtime Database are both in `asia-southeast1`. The un-deployed callable implementation and Android clients are prepared for `asia-southeast1` so match reads, writes, and RTDB mirroring stay co-located. This is a Tier 2 Functions region, so compare the staging latency and cost with `us-central1`. A client build pinned to `us-central1` will not call the new regional endpoint; use a closed testing rollout before production.
 
 ## What changed
 
@@ -57,7 +57,7 @@ firebase --config firebase.json deploy --project "$TARGET" --only firestore:inde
 # Confirm required indexes are Ready before starting the compatibility cutover.
 firebase --config firebase.json deploy --project "$TARGET" --only functions
 firebase --config firebase.json deploy --project "$TARGET" --only firestore:rules,database
-firebase functions:artifacts:setpolicy --days 7 --location us-central1 --project "$TARGET"
+firebase functions:artifacts:setpolicy --days 7 --location asia-southeast1 --project "$TARGET"
 ```
 
 Before production cutover, export Firestore to an approved same-location Cloud Storage bucket with `gcloud firestore export gs://APPROVED_BUCKET/turnix-PREPROD --project turnix-battle` and take an authenticated RTDB backup through the configured backup workflow. Verify restoration of a sample in staging. Keep the referral gate off and protect backup access. Publish the compatible app to a closed track first, finish migration checks, then coordinate production rollout with enforcement. Older builds cannot write matches, rewards, check-ins or XP under the new rules. Let old active matches drain. If necessary, use a maintenance window between backend cutover and compatible Play rollout.

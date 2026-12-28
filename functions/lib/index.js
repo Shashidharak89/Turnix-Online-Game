@@ -11,7 +11,7 @@ const database_1 = require("firebase-admin/database");
 const firestore_2 = require("firebase-functions/v2/firestore");
 const games_js_1 = require("./games.js");
 (0, app_1.initializeApp)();
-(0, v2_1.setGlobalOptions)({ region: 'us-central1', minInstances: 0, maxInstances: 5, memory: '256MiB', timeoutSeconds: 30 });
+(0, v2_1.setGlobalOptions)({ region: 'asia-southeast1', minInstances: 0, maxInstances: 5, memory: '256MiB', timeoutSeconds: 30 });
 const db = (0, firestore_1.getFirestore)();
 var progression_js_1 = require("./progression.js");
 Object.defineProperty(exports, "claimMissionReward", { enumerable: true, get: function () { return progression_js_1.claimMissionReward; } });

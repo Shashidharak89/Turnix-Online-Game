@@ -12,7 +12,7 @@ function verifiedCaller(req) {
     }
     return req.auth.uid;
 }
-exports.callableOptions = { enforceAppCheck: true, region: 'us-central1',
+exports.callableOptions = { enforceAppCheck: true, region: 'asia-southeast1',
     minInstances: 0, maxInstances: 5, memory: '256MiB', timeoutSeconds: 30 };
 const defaults = { matchmaking: 12, gameplay: 90, economy: 24, referrals: 20 };
 async function enforceRequestLimit(uid, group, now = Date.now()) {

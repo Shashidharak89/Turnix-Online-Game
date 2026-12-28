@@ -8,7 +8,7 @@ export function verifiedCaller(req: Pick<CallableRequest, 'auth' | 'app'>): stri
   return req.auth.uid;
 }
 
-export const callableOptions = {enforceAppCheck:true, region:'us-central1',
+export const callableOptions = {enforceAppCheck:true, region:'asia-southeast1',
   minInstances:0, maxInstances:5, memory:'256MiB', timeoutSeconds:30} as const;
 
 const defaults = {matchmaking: 12, gameplay: 90, economy: 24, referrals: 20} as const;

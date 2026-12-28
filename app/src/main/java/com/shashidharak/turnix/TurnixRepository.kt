@@ -61,7 +61,7 @@ class TurnixRepository(private val db: FirebaseFirestore) {
         else -> SearchResult.Idle
     }
 
-    private val functions by lazy { FirebaseFunctions.getInstance("us-central1") }
+    private val functions by lazy { FirebaseFunctions.getInstance("asia-southeast1") }
 
     suspend fun move(id: String, index: Int, revision: Int) {
         val sequence = revision.toLong() + 1

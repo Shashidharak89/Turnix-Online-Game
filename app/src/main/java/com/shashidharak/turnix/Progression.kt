@@ -61,7 +61,7 @@ data class MissionBoard(val window: MissionWindow, val missions: List<Mission>, 
 class ProgressionRepository(private val db: FirebaseFirestore) {
     private fun user(uid: String) = db.collection("users").document(uid)
     private val archived = mutableMapOf<String, String>()
-    private val functions by lazy { com.google.firebase.functions.FirebaseFunctions.getInstance("us-central1") }
+    private val functions by lazy { com.google.firebase.functions.FirebaseFunctions.getInstance("asia-southeast1") }
 
     private val stamp get() = FieldValue.serverTimestamp()
     suspend fun serverNow(uid: String): Long = withTimeoutOrNull(12_000) {
@@ -72,7 +72,7 @@ class ProgressionRepository(private val db: FirebaseFirestore) {
 
     suspend fun dailyCheckIn(claim: Boolean): Map<*, *> {
         val name = if (claim) "claimDailyCheckIn" else "getDailyCheckIn"
-        return com.google.firebase.functions.FirebaseFunctions.getInstance("us-central1")
+        return com.google.firebase.functions.FirebaseFunctions.getInstance("asia-southeast1")
             .getHttpsCallable(name).withTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
             .call().await().data as? Map<*, *> ?: error("Invalid check-in response.")
     }
