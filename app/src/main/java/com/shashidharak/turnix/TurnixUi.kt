@@ -51,19 +51,19 @@ import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 
-internal val Bg = Color(0xFF101322)
-internal val Panel = Color(0xFF1D2235)
-internal val Tile = Color(0xFF252B3E)
-internal val Line = Color(0xFF30374E)
-internal val Mint = Color(0xFF7BE8CC)
-internal val Violet = Color(0xFFA994FF)
-internal val Gold = Color(0xFFFFD47C)
+internal val Bg = Color(0xFF131124)
+internal val Panel = Color(0xFF211C38)
+internal val Tile = Color(0xFF2A2443)
+internal val Line = Color(0xFF443A62)
+internal val Mint = Color(0xFF80E7CE)
+internal val Violet = Color(0xFFB69AFF)
+internal val Gold = Color(0xFFFFD66B)
 internal val White = Color(0xFFF4F6FF)
 internal val Muted = Color(0xFFA2A9C2)
 internal val Active = Color(0xFF263B3E)
 internal val Danger = Color(0xFF493040)
 internal val Pink = Color(0xFFFCA5A5)
-internal val CardShape = RoundedCornerShape(15.dp)
+internal val CardShape = RoundedCornerShape(16.dp)
 internal val FeatureShape = RoundedCornerShape(22.dp)
 internal val BannerBrush = Brush.linearGradient(listOf(Color(0xFF343063), Color(0xFF202A3D)))
 
@@ -362,7 +362,7 @@ private fun Home(vm: TurnixViewModel, navigate: (Page) -> Unit) {
     )
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         shortcuts.forEach { (label, detail, page) ->
-            Column(Modifier.weight(1f).clip(CardShape).background(Panel)
+            Column(Modifier.weight(1f).depthSurface(radius = 16.dp)
                 .clickable(role = Role.Button) { navigate(page) }.padding(9.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 Art(when (page) {
@@ -379,8 +379,7 @@ private fun Home(vm: TurnixViewModel, navigate: (Page) -> Unit) {
     GameKind.entries.chunked(2).forEach { pair ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             pair.forEach { game ->
-                Column(Modifier.weight(1f).clip(CardShape).background(Panel)
-                    .border(1.dp, Line, CardShape)
+                Column(Modifier.weight(1f).depthSurface(radius = 16.dp)
                     .clickable(enabled = !vm.busy, role = Role.Button) { vm.selectGame(game) }.padding(9.dp)) {
                     Art(game.art, Modifier.fillMaxWidth().aspectRatio(136f / 51f), contentScale = ContentScale.FillBounds)
                     Spacer(Modifier.height(5.dp))
@@ -417,7 +416,7 @@ private fun Mode(mark: String, title: String, detail: String, accent: Color,
                  enabled: Boolean, action: () -> Unit) {
     Surface(onClick = action, enabled = enabled, color = Panel, shape = CardShape,
         border = androidx.compose.foundation.BorderStroke(1.dp, if (mark == "X") Mint.copy(alpha = .58f) else Line),
-        modifier = Modifier.fillMaxWidth()) {
+        modifier = Modifier.fillMaxWidth().depthSurface(radius = 16.dp)) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(43.dp).clip(CircleShape).background(Tile), contentAlignment = Alignment.Center) {
@@ -553,7 +552,7 @@ internal fun Players(mark: String, opponent: String, myTurn: Boolean) {
 
 @Composable
 private fun PlayerTile(mark: String, name: String, selected: Boolean, modifier: Modifier) {
-    Column(modifier.clip(CardShape).background(Panel)
+    Column(modifier.depthSurface(radius = 16.dp)
         .border(1.dp, if (selected) Mint.copy(alpha = .65f) else Line, CardShape).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -614,8 +613,8 @@ internal fun Result(title: String, board: List<String>, line: List<Int>, reward:
 
 @Composable
 private fun Wallet(coins: Long, cached: Boolean, busy: Boolean, visitKey: Int, find: () -> Unit, history: () -> Unit, checkin: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(FeatureShape).background(BannerBrush)
-        .border(1.dp, Color(0xFF45416A), FeatureShape).padding(vertical = 19.dp, horizontal = 12.dp),
+    Column(Modifier.fillMaxWidth().depthSurface(Color(0xFF302A51), 22.dp)
+        .padding(vertical = 19.dp, horizontal = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         MotionIcon(TurnixIcon.Coin, Modifier.size(66.dp), mode = PlaybackMode.ONCE_PER_VISIT, visitKey = visitKey)
         Text(if (cached) "Last synced balance" else "Available balance", color = Muted, fontSize = 13.sp)
@@ -649,7 +648,7 @@ private fun History(vm: TurnixViewModel) {
     }
     Text("Recent transactions", fontSize = 20.sp, fontWeight = FontWeight.Bold)
     when {
-        vm.historyLoading && vm.history.isEmpty() -> Loading("Loading transactions…")
+        vm.historyLoading && vm.history.isEmpty() -> SkeletonScreen("history")
         vm.historyError -> Action("Retry transaction history", vm::listenHistory, kind = ButtonKind.Secondary)
         vm.history.isEmpty() -> {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -811,7 +810,7 @@ private fun AccountMenu(profile: Profile, enabled: Boolean, close: () -> Unit,
 @Composable
 private fun MenuRow(label: String, icon: Int? = null, enabled: Boolean = true, action: () -> Unit) {
     Surface(onClick = action, enabled = enabled, color = if (icon == null) Panel else Tile,
-        shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 51.dp)) {
+        shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 51.dp).depthSurface(if (icon == null) Panel else Tile, 16.dp)) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (icon != null) Art(icon, Modifier.size(24.dp))
@@ -955,7 +954,7 @@ internal fun Action(label: String, action: () -> Unit, enabled: Boolean = true,
 @Composable
 internal fun CardBox(color: Color = Panel, shape: RoundedCornerShape = CardShape, padding: Int = 15,
                     content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(shape).background(color).padding(padding.dp),
+    Column(Modifier.fillMaxWidth().depthSurface(color, if (shape == FeatureShape) 22.dp else 20.dp).padding(padding.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
 }
 

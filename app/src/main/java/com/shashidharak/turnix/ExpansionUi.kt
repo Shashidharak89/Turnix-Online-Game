@@ -327,7 +327,7 @@ private fun NumberBoard(s: ArenaState, legal: List<Int>, boardKey: String, tap: 
             deltaAlpha.snapTo(1f)
         }
     }
-    Column(Modifier.fillMaxWidth().clip(FeatureShape).background(BannerBrush).padding(18.dp),
+    Column(Modifier.fillMaxWidth().depthSurface(Color(0xFF302A51), 22.dp).padding(18.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         CenteredText("SHARED TOTAL")
         Text(s.stats[0].toString(), fontSize = 48.sp, fontWeight = FontWeight.Black)
@@ -498,7 +498,7 @@ internal fun CheckinScreen(vm: TurnixViewModel, visitKey: Int, streak: () -> Uni
     val credited = vm.checkin.day == day
     val count = vm.checkin.effective(day)
     val cycle = Checkin.cycle(if (credited) count else vm.checkin.next(day))
-    Column(Modifier.fillMaxWidth().clip(FeatureShape).background(BannerBrush).padding(18.dp),
+    Column(Modifier.fillMaxWidth().depthSurface(Color(0xFF302A51), 22.dp).padding(18.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (credited) {
             MotionIcon(
@@ -532,7 +532,7 @@ internal fun CheckinScreen(vm: TurnixViewModel, visitKey: Int, streak: () -> Uni
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             row.forEach { i ->
                 val active = i == cycle
-                Column(Modifier.weight(1f).clip(CardShape).background(if (active) Active else Panel).padding(6.dp),
+                Column(Modifier.weight(1f).depthSurface(if (active) Active else Panel, 16.dp).padding(6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("Day $i", color = Muted, fontSize = 11.sp)
                     Coin(24)
@@ -575,7 +575,7 @@ internal fun StreakScreen(vm: TurnixViewModel, back: () -> Unit) {
     Info("Longest streak", "${vm.checkin.longest} days")
     Info("Cycle day", "${Checkin.cycle(streak)} / 7")
     Text("Last 7 days", fontWeight = FontWeight.Bold)
-    if (vm.progressionBusy) Loading("Loading streak dates…")
+    if (vm.progressionBusy && vm.streakDays.isEmpty()) SkeletonScreen("streak")
     else if (vm.progressionError) Action("Retry", vm::refreshProgression, kind = ButtonKind.Secondary)
     else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         (day-6..day).forEach {
@@ -606,7 +606,7 @@ internal fun MissionsScreen(vm: TurnixViewModel) {
             }
         }
     }
-    if (vm.progressionBusy && board == null) Loading("Verifying mission progress…")
+    if (vm.progressionBusy && board == null) SkeletonScreen("missions")
     if (vm.progressionError) Action("Retry mission progress", vm::refreshProgression, kind = ButtonKind.Secondary)
     if (board != null) {
         CenteredText("Resets ${board.window.end} at midnight IST")
@@ -652,7 +652,7 @@ internal fun MissionReward(mission: Mission?, back: () -> Unit) {
 private fun SeasonBanner(season: SeasonXp, animateMedal: Boolean = false, visitKey: Int? = null) {
     val medal = Medal.from(season.xp)
     val next = Medal.entries.getOrNull(medal.ordinal+1)
-    Column(Modifier.fillMaxWidth().clip(FeatureShape).background(BannerBrush).padding(14.dp),
+    Column(Modifier.fillMaxWidth().depthSurface(Color(0xFF302A51), 22.dp).padding(14.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(season.id, color = Muted, fontSize = 12.sp)
         if (animateMedal) {
@@ -678,7 +678,7 @@ private fun SeasonBanner(season: SeasonXp, animateMedal: Boolean = false, visitK
 @Composable
 internal fun SeasonScreen(vm: TurnixViewModel, visitKey: Int, navigate: (Page) -> Unit) {
     val current = TurnixCalendar.season(vm.today)
-    if (vm.progressionBusy) Loading("Loading season…")
+    if (vm.progressionBusy && vm.seasons.isEmpty()) SkeletonScreen("season")
     else if (vm.progressionError) Action("Retry season", vm::refreshProgression, kind = ButtonKind.Secondary)
     else SeasonBanner(vm.seasons.firstOrNull { it.id == current } ?: SeasonXp(current,0), animateMedal = true, visitKey = visitKey)
     val start = TurnixCalendar.seasonStart(vm.today)
@@ -702,7 +702,7 @@ internal fun MedalArchive(vm: TurnixViewModel) {
     val current = TurnixCalendar.season(vm.today)
     val past = vm.seasons.filter { it.id < current }
     Text("Past quarters", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-    if (vm.progressionBusy) Loading("Loading medals…")
+    if (vm.progressionBusy && vm.seasons.isEmpty()) SkeletonScreen("medals")
     else if (vm.progressionError) Action("Retry archive", vm::refreshProgression, kind = ButtonKind.Secondary)
     else if (past.isEmpty()) CenteredText("Completed seasons you earned XP in will appear here.")
     else past.forEach { season ->
