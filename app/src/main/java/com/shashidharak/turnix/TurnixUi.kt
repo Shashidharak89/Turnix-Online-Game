@@ -173,7 +173,7 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
                     }
                 },
                 bottomBar = {
-                    if (page in listOf(Page.Home, Page.Coins, Page.History)) {
+                    if (page in listOf(Page.Home, Page.Coins, Page.Profile)) {
                         BottomTabs(page, !vm.busy) {
                             returnPage = Page.Home
                             vm.go(it)
@@ -383,28 +383,69 @@ private fun Header(page: Page, battle: Battle?, game: GameKind, profile: Profile
 
 @Composable
 private fun BottomTabs(page: Page, enabled: Boolean, onSelect: (Page) -> Unit) {
-    val tabs = listOf(Triple(Page.Home, "Play", R.drawable.turnix_play_tab),
-        Triple(Page.Coins, "Coins", R.drawable.turnix_coin),
-        Triple(Page.History, "History", R.drawable.turnix_history_tab))
-    Column(Modifier.fillMaxWidth().background(Color(0xFF181C2D)).navigationBarsPadding()) {
-        HorizontalDivider(color = Line)
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val barBg = if (isDark) Color(0xFF181C2D) else Color(0xFFF3F0FA)
+    val dividerColor = if (isDark) Line else Color(0xFFDDD6EC)
+    val activeBg = if (isDark) Active else Color(0xFFE1D9F5)
+    val activeFg = if (isDark) Mint else Color(0xFF5E3FD1)
+    val inactiveFg = if (isDark) Muted else Color(0xFF5E5578)
+    val coinColor = if (isDark) Gold else Color(0xFF8A5A00)
+
+    Column(Modifier.fillMaxWidth().background(barBg).navigationBarsPadding()) {
+        HorizontalDivider(color = dividerColor)
         Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            tabs.forEach { (target, label, icon) ->
-                val selected = page == target
-                val color = if (target == Page.Coins) Gold else if (selected) Mint else Muted
-                Column(Modifier.weight(1f).clip(CardShape)
-                    .background(if (selected) Active else Color.Transparent)
-                    .selectable(selected, enabled = enabled, role = Role.Tab) { onSelect(target) }
-                    .heightIn(min = 53.dp).padding(vertical = 3.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center) {
-                    Art(icon, Modifier.size(if (target == Page.Coins) 31.dp else 28.dp),
-                        tint = if (target == Page.Coins) null else color)
-                    Text(label, color = color, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
+            BottomTabItem(
+                label = "Play",
+                selected = page == Page.Home,
+                enabled = enabled,
+                activeBg = activeBg,
+                color = if (page == Page.Home) activeFg else inactiveFg,
+                onClick = { onSelect(Page.Home) },
+                icon = { color -> Art(R.drawable.turnix_play_tab, Modifier.size(28.dp), tint = color) }
+            )
+            BottomTabItem(
+                label = "Coins",
+                selected = page == Page.Coins,
+                enabled = enabled,
+                activeBg = activeBg,
+                color = coinColor,
+                onClick = { onSelect(Page.Coins) },
+                icon = { _ -> Art(R.drawable.turnix_coin, Modifier.size(31.dp)) }
+            )
+            BottomTabItem(
+                label = "Profile",
+                selected = page == Page.Profile,
+                enabled = enabled,
+                activeBg = activeBg,
+                color = if (page == Page.Profile) activeFg else inactiveFg,
+                onClick = { onSelect(Page.Profile) },
+                icon = { color -> SidebarGlyphIcon(SidebarGlyph.Profile, color, Modifier.size(26.dp)) }
+            )
         }
+    }
+}
+
+@Composable
+private fun RowScope.BottomTabItem(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    activeBg: Color,
+    color: Color,
+    onClick: () -> Unit,
+    icon: @Composable (Color) -> Unit,
+) {
+    Column(
+        Modifier.weight(1f).clip(CardShape)
+            .background(if (selected) activeBg else Color.Transparent)
+            .selectable(selected, enabled = enabled, role = Role.Tab, onClick = onClick)
+            .heightIn(min = 53.dp).padding(vertical = 3.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        icon(color)
+        Text(label, color = color, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 

@@ -703,27 +703,43 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         auth.signOut()
         return true
     }
+    private var pendingNavSyncJob: Job? = null
+
     fun go(target: Page){
         if(busy || page==Page.Queue || (page==Page.Online && match?.status=="active"))return
+        val previous = match
         if(target!=Page.History){historyListener?.remove();historyListener=null;historyJob?.cancel();historyTimeoutJob?.cancel();historyTimeoutJob=null}
         if(target!=Page.Practice)botJob?.cancel()
         if(target!=Page.Online){
-            val previous = match
-            if (previous != null && previous.status != "active") {
-                uid?.let { prefs.edit { putString("dismissed_match_$it", previous.id) } }
-            }
-            matchListener?.remove();matchListener=null;matchId=null;match=null}
+            matchListener?.remove();matchListener=null;matchId=null;match=null
+        }
         if(target!=Page.PrivateRoom){privateRoomListener?.remove();privateRoomListener=null}
         if(target!=Page.Challenges){challengeInboxListener?.remove();challengeInboxListener=null}
         if(target==Page.Practice) resetBot()
-        page=target
-        if(target==Page.Friends)refreshSocial()
-        if(target==Page.Challenges)refreshChallengeInvites()
-        if(target==Page.Notifications)refreshNotifications()
-        if(target==Page.History)listenHistory()
-        if(target in listOf(Page.Streak, Page.Season, Page.Medals, Page.Missions)) refreshProgression()
-        if(target==Page.Checkin) syncCheckin(claim = false, explicitRetry = true)
-        else if(target==Page.Streak) onForeground()
+        // Update page state immediately so the destination shell renders on the next frame.
+        page = target
+        val navGen = generation
+        pendingNavSyncJob?.cancel()
+        pendingNavSyncJob = viewModelScope.launch {
+            kotlinx.coroutines.yield()
+            if (navGen != generation || page != target) return@launch
+            if (target != Page.Online && previous != null && previous.status != "active") {
+                uid?.let { prefs.edit { putString("dismissed_match_$it", previous.id) } }
+            }
+            when (target) {
+                Page.Friends -> refreshSocial()
+                Page.Challenges -> refreshChallengeInvites()
+                Page.Notifications -> refreshNotifications()
+                Page.History -> listenHistory()
+                Page.Streak -> {
+                    refreshProgression()
+                    onForeground()
+                }
+                Page.Season, Page.Medals, Page.Missions -> refreshProgression()
+                Page.Checkin -> syncCheckin(claim = false, explicitRetry = true)
+                else -> Unit
+            }
+        }
     }
     private fun historyQuery(user: String) = db.collection("users").document(user)
         .collection("coinTransactions").orderBy("createdAt", Query.Direction.DESCENDING)
