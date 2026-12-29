@@ -1,25 +1,33 @@
 package com.shashidharak.turnix
 
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FirebaseVerificationTest {
-    @Test fun authenticatedSessionWithAppCheckFailureIsReportedAsAppCheckOnly() = runBlocking {
-        var authPassed = false
-        try {
-            verifyCallableGates(
-                authenticate = { authPassed = true },
-                attest = { throw FirebaseGateException(FirebaseGate.APP_CHECK, "attestation failed") },
-            )
-            throw AssertionError("Expected App Check failure")
-        } catch (error: FirebaseGateException) {
-            assertTrue(authPassed)
-            assertEquals(FirebaseGate.APP_CHECK, error.gate)
-            assertTrue(FirebaseDiagnostics.userMessage(error, "fallback").contains("verify this app request"))
+    @Test fun googleAuthenticationProviderIsAcceptedWithoutRequiringAppCheckPreflight() {
+        assertTrue(FirebaseAccess.hasGoogleProvider(listOf("google.com", "firebase")))
+    }
+
+    @Test fun nonGoogleProviderIsRejectedBeforeCallableDispatch() {
+        assertTrue(!FirebaseAccess.hasGoogleProvider(listOf("password")))
+    }
+
+    @Test fun callableAuthRejectionKeepsSessionAndIsNotMisidentifiedAsAppCheck() {
+        val startup = StartupAuthenticationReducer().apply {
+            resolve("authenticated-account")
+            ready()
         }
+        val message = FirebaseDiagnostics.messageForCode("UNAUTHENTICATED", "fallback")
+        assertEquals(AccountStartupState.Ready, startup.state)
+        assertTrue(message.contains("verify this server request"))
+        assertTrue(message.contains("app verification"))
     }
 
     @Test fun tokenTimeoutIsBoundedAndNotReportedAsCoroutineCancellation() = runBlocking {
@@ -37,16 +45,7 @@ class FirebaseVerificationTest {
         assertTrue(message.contains("temporarily unreachable"))
     }
 
-    @Test fun validAuthenticationAndAppCheckPassInOrder() = runBlocking {
-        val order = mutableListOf<String>()
-        verifyCallableGates(
-            authenticate = { order += "auth" },
-            attest = { order += "app-check" },
-        )
-        assertEquals(listOf("auth", "app-check"), order)
-    }
-
-    @Test fun optionalAppCheckFailureDoesNotChangeResolvedAccountStartup() {
+    @Test fun optionalCallableFailureDoesNotChangeResolvedAccountStartup() {
         val startup = StartupAuthenticationReducer().apply {
             resolve("authenticated-account")
             ready()
@@ -54,8 +53,46 @@ class FirebaseVerificationTest {
         assertEquals(AccountStartupState.Ready, startup.state)
     }
 
-    @Test fun backendUnauthenticatedIsNotMisidentifiedAsAppCheck() {
-        val message = FirebaseDiagnostics.messageForCode("UNAUTHENTICATED", "fallback")
-        assertTrue(message.contains("verify this server request"))
+    @Test fun typedRequestRetriesOnlyExplicitlyTransientReads() = runBlocking {
+        var calls = 0
+        val result = FirebaseAccess.requestResult(
+            operation = "cached-profile-refresh",
+            timeoutMillis = 1_000,
+            maxAttempts = 2,
+            retryIf = { it is IOException },
+        ) {
+            calls++
+            if (calls == 1) throw IOException("temporary network interruption")
+            "profile"
+        }
+        assertTrue(result is FirebaseRequestResult.Success)
+        assertEquals("profile", (result as FirebaseRequestResult.Success).value)
+        assertEquals(2, calls)
     }
+
+    @Test fun typedRequestReturnsFailureWithoutRetryForNonTransientErrors() = runBlocking {
+        var calls = 0
+        val result = FirebaseAccess.requestResult(
+            operation = "protected-profile-read",
+            timeoutMillis = 1_000,
+            maxAttempts = 3,
+            retryIf = { it is IOException },
+        ) {
+            calls++
+            throw SecurityException("permission denied")
+        }
+        assertTrue(result is FirebaseRequestResult.Failure)
+        assertEquals(1, calls)
+        assertEquals("SecurityException", (result as FirebaseRequestResult.Failure).errorCode)
+    }
+
+    @Test fun typedRequestPreservesCoroutineCancellation() = runBlocking {
+        val job = launch {
+            FirebaseAccess.requestResult("cancelled-read", 30_000) { awaitCancellation() }
+        }
+        kotlinx.coroutines.yield()
+        job.cancelAndJoin()
+        assertTrue(job.isCancelled)
+    }
+
 }

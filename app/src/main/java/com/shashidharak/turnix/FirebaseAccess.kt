@@ -1,16 +1,16 @@
 package com.shashidharak.turnix
 
-import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GetTokenResult
 import com.google.firebase.functions.FirebaseFunctions
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.tasks.await
 import java.util.concurrent.TimeUnit
 
-internal enum class FirebaseGate { SIGN_IN_REQUIRED, TOKEN_UNAVAILABLE, GOOGLE_PROVIDER, APP_CHECK }
+internal enum class FirebaseGate { SIGN_IN_REQUIRED, TOKEN_UNAVAILABLE, GOOGLE_PROVIDER }
 
 internal class FirebaseGateException(
     val gate: FirebaseGate,
@@ -18,16 +18,54 @@ internal class FirebaseGateException(
     cause: Throwable? = null,
 ) : Exception(message, cause)
 
-/** Shared ordering contract; optional callable verification never changes the signed-in session. */
-internal suspend fun verifyCallableGates(authenticate: suspend () -> Unit, attest: suspend () -> Unit) {
-    authenticate()
-    attest()
+internal sealed interface FirebaseRequestResult<out T> {
+    data class Success<T>(val value: T) : FirebaseRequestResult<T>
+    data class Failure(
+        val operation: String,
+        val errorCode: String,
+        val cause: Throwable,
+        val retryable: Boolean,
+    ) : FirebaseRequestResult<Nothing>
 }
 
-/** Bounded Firebase ID-token and App Check checks. A failure never signs out the Firebase user. */
+/** Shared ordering contract; optional callable verification never changes the signed-in session. */
+/** Bounded profile ID-token checks; callable Auth and App Check tokens are SDK-managed. */
 internal object FirebaseAccess {
     private const val TOKEN_TIMEOUT_MS = 10_000L
     private const val REGION = "asia-southeast1"
+
+    internal fun hasGoogleProvider(providerIds: Iterable<String>): Boolean = providerIds.any { it == "google.com" }
+
+    /** Bounded request helper. Retries are opt-in and must be restricted to idempotent reads. */
+    internal suspend fun <T> requestResult(
+        operation: String,
+        timeoutMillis: Long,
+        maxAttempts: Int = 1,
+        retryIf: (Throwable) -> Boolean = { false },
+        request: suspend () -> T,
+    ): FirebaseRequestResult<T> {
+        require(maxAttempts in 1..3)
+        var attempt = 0
+        while (true) {
+            try {
+                return FirebaseRequestResult.Success(
+                    withOperationDeadline(timeoutMillis, operation, request)
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                attempt++
+                val retryable = retryIf(error)
+                if (retryable && attempt < maxAttempts) {
+                    delay((200L shl (attempt - 1)).coerceAtMost(1_000L))
+                    continue
+                }
+                return FirebaseRequestResult.Failure(
+                    operation, FirebaseDiagnostics.errorCode(error), error, retryable,
+                )
+            }
+        }
+    }
 
     suspend fun requireGoogleSession(user: FirebaseUser = FirebaseAuth.getInstance().currentUser
         ?: throw FirebaseGateException(FirebaseGate.SIGN_IN_REQUIRED, "Firebase sign-in is required.")): GetTokenResult {
@@ -76,44 +114,11 @@ internal object FirebaseAccess {
         return result
     }
 
-    suspend fun requireAppCheckToken(operation: String = "callable") {
-        try {
-            // forceRefresh=false reuses a valid token and asks the installed provider to renew an
-            // expired token. Avoid a second forced Play Integrity attestation on every failure.
-            val token = withOperationDeadline(TOKEN_TIMEOUT_MS, "Firebase App Check token") {
-                FirebaseAppCheck.getInstance().getAppCheckToken(false).await().token
-            }
-            check(token.isNotBlank()) { "Firebase App Check returned an empty token." }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            FirebaseDiagnostics.log("AppCheck", operation, "appCheckToken", error,
-                authReady = FirebaseAuth.getInstance().currentUser != null,
-                region = REGION, stage = "token_generation")
-            throw FirebaseGateException(FirebaseGate.APP_CHECK,
-                "Firebase App Check token generation failed for this installation.", error)
-        }
-    }
-
     suspend fun callable(name: String, data: Map<String, Any> = emptyMap()): Any? {
-        var stage = "id_token_validation"
-        try {
-            verifyCallableGates(
-                authenticate = { requireGoogleSession() },
-                attest = {
-                    stage = "app_check_token"
-                    requireAppCheckToken(name)
-                },
-            )
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            if (stage == "id_token_validation") {
-                FirebaseDiagnostics.log("FirebaseAuth", name, "callable", error,
-                    authReady = FirebaseAuth.getInstance().currentUser != null,
-                    region = REGION, stage = stage)
-            }
-            throw error
+        val user = FirebaseAuth.getInstance().currentUser
+            ?: throw FirebaseGateException(FirebaseGate.SIGN_IN_REQUIRED, "Firebase sign-in is required.")
+        if (!hasGoogleProvider(user.providerData.map { it.providerId })) {
+            throw FirebaseGateException(FirebaseGate.GOOGLE_PROVIDER, "Google sign-in is required.")
         }
         try {
             return FirebaseFunctions.getInstance(REGION).getHttpsCallable(name)
@@ -123,7 +128,7 @@ internal object FirebaseAccess {
         } catch (error: Exception) {
             FirebaseDiagnostics.log("CloudFunctions", name, "callable", error,
                 authReady = FirebaseAuth.getInstance().currentUser != null,
-                region = REGION, stage = "callable_response")
+                region = REGION, stage = "sdk_managed_auth_app_check_callable_response")
             throw error
         }
     }

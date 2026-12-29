@@ -36,8 +36,20 @@ class TurnixRepository(private val db: FirebaseFirestore) {
         // An authorized cached profile is enough to open Home offline. The listener refreshes it later.
         if (cached?.exists() == true) return cached
 
-        val server = withOperationDeadline(12_000, "Profile server read") {
+        val serverResult = FirebaseAccess.requestResult(
+            operation = "Profile server read",
+            timeoutMillis = 7_000,
+            maxAttempts = 2,
+            retryIf = { error -> error is FirebaseFirestoreException && error.code in setOf(
+                FirebaseFirestoreException.Code.UNAVAILABLE,
+                FirebaseFirestoreException.Code.DEADLINE_EXCEEDED,
+            ) },
+        ) {
             ref.get(Source.SERVER).await()
+        }
+        val server = when (serverResult) {
+            is FirebaseRequestResult.Success -> serverResult.value
+            is FirebaseRequestResult.Failure -> throw serverResult.cause
         }
         if (server.exists()) return server
 

@@ -124,4 +124,17 @@ class StartupRegressionTest {
         parent.cancelAndJoin()
         assertTrue(parent.isCancelled)
     }
+
+    @Test fun automaticOptionalReadBackoffIsBoundedAndResetOnSuccess() {
+        val backoff = BoundedBackoff(initialMillis = 10, maximumMillis = 25)
+        assertTrue(!backoff.blocked(100))
+        backoff.failed(100)
+        assertTrue(backoff.blocked(109))
+        assertTrue(!backoff.blocked(110))
+        backoff.failed(110)
+        assertTrue(backoff.blocked(129))
+        assertTrue(!backoff.blocked(130))
+        backoff.succeeded()
+        assertTrue(!backoff.blocked(111))
+    }
 }

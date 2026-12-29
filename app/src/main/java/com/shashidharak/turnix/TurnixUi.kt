@@ -831,7 +831,7 @@ private fun Privacy() {
 @Composable
 private fun About() {
     Spacer(Modifier.height(20.dp))
-    Brand(102, "Version 1.1.6")
+    Brand(102, "Version 1.1.7")
     Spacer(Modifier.height(12.dp))
     Info("Play your way", "A home for quick competitive games.")
     Info("Fair battles", "Compete online or practice with a bot.")

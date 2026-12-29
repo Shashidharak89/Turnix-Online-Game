@@ -53,6 +53,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     private val missionCache = mutableMapOf<String, MissionBoard>()
     var missionReward by mutableStateOf<Mission?>(null); private set
     private var checkinJob: Job? = null
+    private val checkinAutomaticBackoff = BoundedBackoff()
     private var progressionJob: Job? = null
     private val bootCount = android.provider.Settings.Global.getInt(
         app.contentResolver, android.provider.Settings.Global.BOOT_COUNT, -1)
@@ -412,6 +413,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         stopListeners(); uid=user; busy=false
         referralOnboarding=false; referralMessage=null
         checkin=Checkin(); checkinBusy=false; checkinError=false; checkinMessage=null
+        checkinAutomaticBackoff.succeeded()
         progressionBusy=false; progressionError=false; progressionMessage=null
         checkinReady=false; rewardedCheckinDay=-1; loginStreak=0; longestLoginStreak=0
         lastClockTime=0; seasons=emptyList(); missionBoard=null; missionReward=null; missionGrant=null; missionCache.clear()
@@ -1023,18 +1025,20 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         action { repository.move(state.id, cell, state.revision) }
     }
 
-    fun claimDailyCheckIn() = syncCheckin(claim = true)
-    fun retryDailyStatus() = syncCheckin(claim = false)
+    fun claimDailyCheckIn() = syncCheckin(claim = true, explicitRetry = true)
+    fun retryDailyStatus() = syncCheckin(claim = false, explicitRetry = true)
     fun onForeground() {
         if (checkinReady && TurnixCalendar.date(estimatedServerTime()) == today) return
+        if (checkinAutomaticBackoff.blocked(android.os.SystemClock.elapsedRealtime())) return
         checkinReady = false
         syncCheckin(claim = false)
     }
 
-    private fun syncCheckin(claim: Boolean) {
+    private fun syncCheckin(claim: Boolean, explicitRetry: Boolean = false) {
         val user = uid ?: return
         val gen = generation
         if (checkinBusy || page == Page.Loading || !onlineVisible) return
+        if (!explicitRetry && checkinAutomaticBackoff.blocked(android.os.SystemClock.elapsedRealtime())) return
         checkinBusy = true
         checkinError = false
         checkinMessage = null
@@ -1042,6 +1046,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
             try {
                 val result = progression.dailyCheckIn(claim)
                 if (gen != generation) return@launch
+                checkinAutomaticBackoff.succeeded()
                 fun number(key: String) = (result[key] as Number).toLong()
                 lastClockTime = number("serverTime")
                 lastClockElapsed = android.os.SystemClock.elapsedRealtime()
@@ -1069,6 +1074,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
                 if (gen == generation) {
                     FirebaseDiagnostics.log("Functions", if (claim) "claimDailyCheckIn" else "getDailyCheckIn", "callable", error, authReady = auth.currentUser != null, region = "asia-southeast1")
                     checkinError = true
+                    checkinAutomaticBackoff.failed(android.os.SystemClock.elapsedRealtime())
                     checkinMessage = FirebaseDiagnostics.userMessage(error,
                         "Daily check-in data could not be loaded. Check your connection and retry.")
                 }

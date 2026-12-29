@@ -30,6 +30,18 @@ internal object FirebaseDiagnostics {
         } ?: causes.lastOrNull() ?: error
     }
 
+    internal fun errorCode(error: Any): String {
+        val cause = (error as? Throwable)?.let(::rootCause) ?: error
+        return when (cause) {
+            is FirebaseGateException -> cause.gate.name
+            is FirebaseFirestoreException -> cause.code.name
+            is FirebaseFunctionsException -> cause.code.name
+            is FirebaseAuthException -> cause.errorCode
+            is DatabaseError -> cause.code.toString()
+            else -> cause.javaClass.simpleName
+        }
+    }
+
     fun log(
         service: String,
         operation: String,
@@ -40,15 +52,7 @@ internal object FirebaseDiagnostics {
         stage: String? = null,
     ) {
         val cause = (error as? Throwable)?.let(::rootCause) ?: error
-        val code = when (cause) {
-            is FirebaseGateException -> cause.gate.name
-            is FirebaseFirestoreException -> cause.code.name
-            is FirebaseFunctionsException -> cause.code.name
-            is FirebaseAuthException -> cause.errorCode
-            is DatabaseError -> cause.code.toString()
-            is Throwable -> cause.javaClass.simpleName
-            else -> cause.javaClass.simpleName
-        }
+        val code = errorCode(cause)
         val raw = when (cause) {
             is DatabaseError -> cause.message
             is Throwable -> cause.message.orEmpty()
@@ -74,7 +78,6 @@ internal object FirebaseDiagnostics {
             FirebaseGate.SIGN_IN_REQUIRED -> "Sign in with Google to continue."
             FirebaseGate.TOKEN_UNAVAILABLE -> "Turnix could not verify your sign-in right now. Your account remains signed in; check your connection and retry."
             FirebaseGate.GOOGLE_PROVIDER -> "This account is not using Google sign-in. Choose a Google account and retry."
-            FirebaseGate.APP_CHECK -> "Turnix could not verify this app request. Your account remains signed in; retry from an authorized build."
         }
         val code = when (cause) {
             is FirebaseFirestoreException -> cause.code.name

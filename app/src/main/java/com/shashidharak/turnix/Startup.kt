@@ -38,6 +38,25 @@ internal object TurnixStartupLog {
     }
 }
 
+/** Exponential, bounded delay for automatic optional reads; explicit user retries bypass it. */
+internal class BoundedBackoff(
+    private val initialMillis: Long = 15_000,
+    private val maximumMillis: Long = 5 * 60_000,
+) {
+    private var delayMillis = initialMillis
+    private var nextAllowedAt = 0L
+
+    fun blocked(nowElapsed: Long): Boolean = nowElapsed < nextAllowedAt
+    fun failed(nowElapsed: Long) {
+        nextAllowedAt = nowElapsed + delayMillis
+        delayMillis = (delayMillis * 2).coerceAtMost(maximumMillis)
+    }
+    fun succeeded() {
+        nextAllowedAt = 0L
+        delayMillis = initialMillis
+    }
+}
+
 /** Small deterministic reducer used by the ViewModel and startup regression tests. */
 internal class StartupAuthenticationReducer {
     private var initialized = false
