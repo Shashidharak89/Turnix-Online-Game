@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -174,9 +175,13 @@ private fun LeaderboardPodium(players: List<RankedPlayer>) {
                     Text("${player.wins} wins", style = MaterialTheme.typography.labelMedium, color = Muted)
                     Spacer(Modifier.height(6.dp))
                     Box(Modifier.fillMaxWidth().height(listOf(100, 76, 59)[index].dp)
-                        .clay(medals[index], 24.dp), contentAlignment = Alignment.Center) {
-                        Text("#${index + 1}", color = Color(0xFF251B31), fontWeight = FontWeight.ExtraBold,
-                            style = MaterialTheme.typography.headlineSmall)
+                        .floating(lerp(medals[index], Color.White, .39f), medals[index], 20.dp),
+                        contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            if (index == 0) GameIllustration(R.drawable.float_trophy, Modifier.size(37.dp))
+                            Text("#${index + 1}", color = Color(0xFF142344), fontWeight = FontWeight.ExtraBold,
+                                style = MaterialTheme.typography.headlineSmall)
+                        }
                     }
                 }
             }

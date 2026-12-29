@@ -1,12 +1,12 @@
 # Turnix screen inventory
 
-Every row has Compose implementation coverage. Device screenshots, visual inspection, TalkBack and large-text checks, and frame timing remain pending for all rows. Some rows are states of the same navigation destination.
+The inventory covers existing Compose destinations and their major states. Some rows are states of the same destination. The local screenshot gallery indicates which device captures are available.
 
 | Area | Screen or state | Implementation |
 | --- | --- | --- |
 | Account | Splash / account loading | System launch background, cold-start logo and scoped account loading or recovery. |
 | Account | Google sign-in | Compact raised sign-in panel and outlined brand accent. |
-| Navigation | Play dashboard | Featured game header, clay daily goals, two-column game library and separate community links. |
+| Navigation | Play dashboard | Ice-blue and mint featured banner, three illustrated daily goals, six floating game tiles and community links below. |
 | Navigation | Right account drawer | Compact horizontal identity, clay wallet, inset selection and collapsible routes. |
 | Navigation | Drawer / More features expanded | Additional destinations in compact rows, above fixed sign out. |
 | Navigation | Bottom navigation | Raised Play / Coins / Profile bar with recessed selected tab. |

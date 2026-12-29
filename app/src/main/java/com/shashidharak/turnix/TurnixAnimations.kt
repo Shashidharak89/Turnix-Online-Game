@@ -704,15 +704,10 @@ fun CoinAnimated(
         }
     }
 
-    Image(
-        painter = painterResource(R.drawable.turnix_coin),
-        contentDescription = null,
-        modifier = modifier.graphicsLayer {
-            this.scaleX = scaleX.value
-            this.scaleY = scaleY.value
-        },
-        contentScale = ContentScale.Fit
-    )
+    GameIllustration(R.drawable.float_coin, modifier.graphicsLayer {
+        this.scaleX = scaleX.value
+        this.scaleY = scaleY.value
+    })
 }
 
 // ---------------------------------------------------------------------------

@@ -186,7 +186,12 @@ private fun EndSummary(title: String, victory: Boolean, detail: String,
     }
     Column(Modifier.fillMaxWidth().clay(face).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        StatusBadge(victory, 76,
+        GameIllustration(when {
+            victory -> R.drawable.float_trophy
+            title.contains("draw", ignoreCase = true) -> R.drawable.float_medal
+            else -> R.drawable.float_shield
+        }, Modifier.size(74.dp))
+        StatusBadge(victory, 24,
             mode = if (eventKey != null) PlaybackMode.ON_EVENT else PlaybackMode.STATIC,
             eventKey = eventKey, victory = true)
         CenteredTitle(title)
@@ -228,6 +233,7 @@ private fun ConnectBoard(s: ArenaState, legal: List<Int>, boardKey: String, tap:
     val motionEnabled = LocalMotionEnabled.current
     val appResumed = LocalAppResumed.current
     val session = LocalMotionSession.current
+    val dark = MaterialTheme.colorScheme.isDark
     val initialCells = remember(boardKey) { s.cells.toList() }
     CenteredText("Choose a column")
     Column(Modifier.fillMaxWidth().recessed(radius = 24.dp).padding(8.dp)) {
@@ -264,7 +270,8 @@ private fun ConnectBoard(s: ArenaState, legal: List<Int>, boardKey: String, tap:
                                 .graphicsLayer {
                                     translationY = startY * (1f - dropFraction.value) * density
                                 }
-                                .clay(markColor(mark), 100.dp).then(if (cell in s.line)
+                                .softSurface(markColor(mark), 100.dp, Relief.Clay, dark, floatingDistance = 0.dp)
+                                .then(if (cell in s.line)
                                     Modifier.border(2.dp, White, CircleShape) else Modifier),
                                 contentAlignment = Alignment.Center) {
                                 Text(mark.toString(), color = if (mark == 1) Bg else MaterialTheme.colorScheme.onPrimary,
@@ -288,7 +295,7 @@ private fun HeroBoard(s: ArenaState, side: Int, legal: List<Int>, boardKey: Stri
             Column(Modifier.weight(1f).clay(if (n == 0) Active else MaterialTheme.colorScheme.primaryContainer, 24.dp).padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    HeroGuardAnimated(Modifier.size(24.dp), mode = PlaybackMode.STATIC)
+                    GameIllustration(R.drawable.float_shield, Modifier.size(24.dp))
                     Text(if (n == 0) "You" else "Rival", fontWeight = FontWeight.Bold)
                 }
                 val hp by animateFloatAsState(s.stats[i] / 80f,
@@ -538,7 +545,7 @@ private fun SeaGrid(ships: Set<Int>, shots: Set<Int>, hits: Set<Int>, selected: 
 }
 
 @Composable
-internal fun CheckinScreen(vm: TurnixViewModel, visitKey: Int, streak: () -> Unit) {
+internal fun CheckinScreen(vm: TurnixViewModel, streak: () -> Unit) {
     val uiState = vm.checkinUiState
     val day = vm.today.toEpochDay()
     val credited = vm.checkin.day == day
@@ -578,14 +585,7 @@ internal fun CheckinScreen(vm: TurnixViewModel, visitKey: Int, streak: () -> Uni
                 eventKey = "checkin_coin_$day"
             )
         } else {
-            MotionIcon(
-                TurnixIcon.StreakFlameGold,
-                modifier = Modifier.size(58.dp),
-                mode = PlaybackMode.ONCE_PER_VISIT,
-                visitKey = visitKey,
-                isActive = count > 0,
-                contentDescription = if (count > 0) "Active streak flame" else "Inactive streak flame"
-            )
+            GameIllustration(R.drawable.float_calendar, Modifier.size(58.dp), "Daily check-in calendar")
         }
         CenteredTitle(if (credited) "${vm.loginStreak}-day login streak" else "Day $cycle reward")
         if (credited) {
@@ -648,13 +648,7 @@ internal fun StreakScreen(vm: TurnixViewModel, back: () -> Unit) {
     CardBox(color = Active, shape = FeatureShape) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            MotionIcon(
-                TurnixIcon.StreakFlameGold,
-                modifier = Modifier.size(64.dp),
-                mode = PlaybackMode.CONTINUOUS_WHILE_ACTIVE,
-                isActive = streak > 0,
-                contentDescription = if (streak > 0) "Active streak flame" else "Inactive streak flame"
-            )
+            GameIllustration(R.drawable.float_flame, Modifier.size(68.dp), "Login streak flame")
             CenteredTitle("$streak days")
             CenteredText(if (streak > 0) "Continuous login streak" else "Sign in to start a streak")
         }
@@ -800,7 +794,9 @@ internal fun MedalArchive(vm: TurnixViewModel) {
     Text("Past quarters", fontSize = 20.sp, fontWeight = FontWeight.Bold)
     if (vm.progressionBusy && vm.seasons.isEmpty()) SkeletonScreen("medals")
     else if (vm.progressionError) Action("Retry archive", vm::refreshProgression, kind = ButtonKind.Secondary)
-    else if (past.isEmpty()) CenteredText("Completed seasons you earned XP in will appear here.")
+    else if (past.isEmpty()) SoftEmpty("No archived medals yet", "Completed seasons with earned XP appear here.") {
+        GameIllustration(R.drawable.float_medal, Modifier.size(58.dp))
+    }
     else past.forEach { season ->
         val medal = Medal.entries.firstOrNull { it.title == season.archivedMedal } ?: Medal.from(season.xp)
         CardBox(color = MaterialTheme.colorScheme.tertiaryContainer, shape = FeatureShape) {

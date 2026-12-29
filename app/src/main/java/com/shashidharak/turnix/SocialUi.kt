@@ -26,8 +26,14 @@ internal fun FriendsScreen(vm: TurnixViewModel) {
     val colors = MaterialTheme.colorScheme
     vm.publicPlayerId?.let { id ->
         CardBox(color = colors.primaryContainer, shape = FeatureShape) {
-            Text("Your player ID", color = Muted)
-            Text(id, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                GameIllustration(R.drawable.float_shield, Modifier.size(44.dp))
+                Column {
+                    Text("Your player ID", color = Muted)
+                    Text(id, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                }
+            }
         }
     }
     SoftField(vm.friendSearch, vm::onFriendSearchChanged, Modifier.fillMaxWidth(),
@@ -131,9 +137,14 @@ internal fun PrivateRoomScreen(vm: TurnixViewModel) {
         }
     }
     vm.socialMessage?.let { Info(if (vm.roomError) "Room issue" else "Room", it) }
-    Text("Join a room", style = MaterialTheme.typography.titleLarge)
-    SoftField(vm.roomInput, vm::onRoomInputChanged, Modifier.fillMaxWidth(), label = { Text("Six-character room code") })
-    Action("Join room", vm::joinRoom, vm.roomInput.length == 6 && !vm.socialLoading)
+    CardBox(color = colors.primaryContainer, shape = FeatureShape) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            GameIllustration(R.drawable.float_tic, Modifier.size(50.dp, 32.dp))
+            Text("Join a room", style = MaterialTheme.typography.titleLarge)
+        }
+        SoftField(vm.roomInput, vm::onRoomInputChanged, Modifier.fillMaxWidth(), label = { Text("Six-character room code") })
+        Action("Join room", vm::joinRoom, vm.roomInput.length == 6 && !vm.socialLoading)
+    }
     Text("Create a room", style = MaterialTheme.typography.titleLarge)
     Text("Choose a game, then both players mark Ready.", color = Muted)
     GameKind.entries.forEach { game ->

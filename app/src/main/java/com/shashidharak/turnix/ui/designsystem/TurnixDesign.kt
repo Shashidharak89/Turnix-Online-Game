@@ -1,5 +1,11 @@
 package com.shashidharak.turnix.ui.designsystem
 
+import com.shashidharak.turnix.R
+import com.shashidharak.turnix.LocalAppResumed
+import com.shashidharak.turnix.LocalMotionEnabled
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -22,9 +28,17 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -32,29 +46,45 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 internal val DarkTurnix = darkColorScheme(
-    background = Color(0xFF171426), surface = Color(0xFF252039), surfaceVariant = Color(0xFF302943),
-    onBackground = Color(0xFFF5F2FF), onSurface = Color(0xFFF5F2FF), onSurfaceVariant = Color(0xFFBDB6D3),
-    primary = Color(0xFFA991F7), onPrimary = Color(0xFF211737), primaryContainer = Color(0xFF3E315E),
-    onPrimaryContainer = Color(0xFFEDE3FF), secondary = Color(0xFF80E7CE), secondaryContainer = Color(0xFF203C3E),
-    onSecondaryContainer = Color(0xFFA4EFDA), tertiary = Color(0xFFFFD66B), tertiaryContainer = Color(0xFF403249),
-    outline = Color(0xFF625879), error = Color(0xFFFFB4BC), errorContainer = Color(0xFF492B40),
-    onErrorContainer = Color(0xFFFFD9DD),
+    background = Color(0xFF101827), surface = Color(0xFF1C293C), surfaceVariant = Color(0xFF25364D),
+    onBackground = Color(0xFFF1F6FF), onSurface = Color(0xFFF1F6FF), onSurfaceVariant = Color(0xFFA9B9D0),
+    primary = Color(0xFF83C4FA), onPrimary = Color(0xFF10263D), primaryContainer = Color(0xFF263F60),
+    onPrimaryContainer = Color(0xFFD8EDFF), secondary = Color(0xFF69DFC5), secondaryContainer = Color(0xFF1D494B),
+    onSecondaryContainer = Color(0xFFB4F8E9), tertiary = Color(0xFFFFD166), tertiaryContainer = Color(0xFF403621),
+    outline = Color(0xFF586F8A), error = Color(0xFFFFA5A7), errorContainer = Color(0xFF482930),
+    onErrorContainer = Color(0xFFFFD9DC),
 )
 internal val LightTurnix = lightColorScheme(
-    background = Color(0xFFEEEAF7), surface = Color(0xFFF8F5FF), surfaceVariant = Color.White,
-    onBackground = Color(0xFF252039), onSurface = Color(0xFF252039), onSurfaceVariant = Color(0xFF625B76),
-    primary = Color(0xFF7041CC), onPrimary = Color.White, primaryContainer = Color(0xFFE7DCFC),
-    onPrimaryContainer = Color(0xFF3E226E), secondary = Color(0xFF126F62), secondaryContainer = Color(0xFFD7EDE7),
-    onSecondaryContainer = Color(0xFF15594F), tertiary = Color(0xFF865800), tertiaryContainer = Color(0xFFFFEDD0),
-    outline = Color(0xFF817694), error = Color(0xFF9A3045), errorContainer = Color(0xFFF9DEE4),
+    background = Color(0xFFEDF3FC), surface = Color(0xFFF8FBFF), surfaceVariant = Color(0xFFE8F1FF),
+    onBackground = Color(0xFF142344), onSurface = Color(0xFF142344), onSurfaceVariant = Color(0xFF526581),
+    primary = Color(0xFF245BB1), onPrimary = Color.White, primaryContainer = Color(0xFFDCEBFF),
+    onPrimaryContainer = Color(0xFF142E61), secondary = Color(0xFF0B6D63), secondaryContainer = Color(0xFFC5F3E5),
+    onSecondaryContainer = Color(0xFF12584E), tertiary = Color(0xFF825700), tertiaryContainer = Color(0xFFFFEDD2),
+    outline = Color(0xFF879FBE), error = Color(0xFF9A3045), errorContainer = Color(0xFFFFE1DE),
     onErrorContainer = Color(0xFF771F32),
 )
 
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+internal val TurnixSans = FontFamily(
+    listOf(400, 500, 600, 700, 800).map { weight ->
+        Font(R.font.plus_jakarta_sans, weight = FontWeight(weight),
+            variationSettings = FontVariation.Settings(FontVariation.weight(weight)))
+    }
+)
+private val baseType = Typography()
 private val TurnixType = Typography(
-    bodyLarge = Typography().bodyLarge.copy(fontSize = 16.sp, lineHeight = 23.sp),
-    bodyMedium = Typography().bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),
-    titleLarge = Typography().titleLarge.copy(fontWeight = FontWeight.Bold),
-    labelLarge = Typography().labelLarge.copy(fontWeight = FontWeight.SemiBold),
+    headlineLarge = baseType.headlineLarge.copy(fontFamily = TurnixSans, fontWeight = FontWeight.Bold),
+    headlineMedium = baseType.headlineMedium.copy(fontFamily = TurnixSans, fontWeight = FontWeight.Bold),
+    headlineSmall = baseType.headlineSmall.copy(fontFamily = TurnixSans, fontWeight = FontWeight.Bold),
+    bodyLarge = baseType.bodyLarge.copy(fontFamily = TurnixSans, fontSize = 16.sp, lineHeight = 23.sp),
+    bodyMedium = baseType.bodyMedium.copy(fontFamily = TurnixSans, fontSize = 14.sp, lineHeight = 20.sp),
+    bodySmall = baseType.bodySmall.copy(fontFamily = TurnixSans),
+    titleLarge = baseType.titleLarge.copy(fontFamily = TurnixSans, fontWeight = FontWeight.Bold),
+    titleMedium = baseType.titleMedium.copy(fontFamily = TurnixSans, fontWeight = FontWeight.SemiBold),
+    titleSmall = baseType.titleSmall.copy(fontFamily = TurnixSans, fontWeight = FontWeight.SemiBold),
+    labelLarge = baseType.labelLarge.copy(fontFamily = TurnixSans, fontWeight = FontWeight.SemiBold),
+    labelMedium = baseType.labelMedium.copy(fontFamily = TurnixSans),
+    labelSmall = baseType.labelSmall.copy(fontFamily = TurnixSans),
 )
 
 internal enum class TurnixAppearance(val label: String) {
@@ -69,57 +99,134 @@ internal fun TurnixTheme(dark: Boolean = isSystemInDarkTheme(), content: @Compos
 
 internal enum class Relief { Raised, Inset, Clay }
 
-/** Static relief drawn with cached brushes. The lower lip is inside the component bounds. */
-internal fun Modifier.softSurface(color: Color, radius: Dp, relief: Relief, dark: Boolean): Modifier =
-    drawWithCache {
-        val corner = CornerRadius(radius.toPx().coerceAtMost(size.minDimension / 2f))
-        val inset = relief == Relief.Inset
-        val clay = relief == Relief.Clay
-        val lip = (if (clay) 4.dp else 2.dp).toPx().coerceAtMost(size.height / 4)
+/** A translucent environment, contact shadow, thin sidewall and gradient face. */
+@Composable
+internal fun Modifier.softSurface(
+    color: Color, radius: Dp, relief: Relief, dark: Boolean,
+    endColor: Color = color, pressed: Boolean = false, floatingDistance: Dp = 5.dp,
+): Modifier {
+    val shape = RoundedCornerShape(radius)
+    val inset = relief == Relief.Inset
+    val feature = relief == Relief.Clay
+    val castsShadow = !inset && floatingDistance > 0.dp
+    val ambient = if (dark) Color(0xFF050B17) else Color(0xFF4264A7)
+    val resources = LocalContext.current.resources
+    val ambientDrawable = remember(resources, dark, castsShadow, feature) {
+        if (!castsShadow || !feature) null
+        else resources.getDrawable(R.drawable.turnix_ambient_shadow, null).mutate().apply {
+            setTint(ambient.toArgb())
+            alpha = if (dark) 255 else 216
+        }
+    }
+    return this.drawWithCache {
+        val margin = (if (pressed) 15.dp else 20.dp).roundToPx()
+        val shadowTop = (if (pressed) 13.dp else 16.dp).roundToPx()
+        val shadowBottom = (if (pressed) 18.dp else 24.dp).roundToPx()
+        val smallOffset = (if (pressed) 1.dp else floatingDistance).toPx()
+        ambientDrawable?.setBounds(-margin, -shadowTop, size.width.toInt() + margin,
+            size.height.toInt() + shadowBottom)
+        val lip = (if (feature) 3.dp else 2.dp).toPx().coerceAtMost(size.height / 4f)
+        val faceHeight = if (inset) size.height else size.height - lip
+        val faceSize = Size(size.width, faceHeight)
+        val curve = radius.toPx().coerceAtMost(faceSize.minDimension / 2f)
+        val corner = CornerRadius(curve)
         val luminance = color.luminance()
-        val shadeAmount = when {
-            dark && inset && luminance > .25f -> .12f
-            dark -> .40f
-            inset && luminance < .35f -> .10f
-            else -> .25f
-        }
-        val shade = lerp(color, if (dark) Color.Black else Color(0xFF8B7AA4), shadeAmount)
-        val highlightAmount = when {
-            dark && clay -> .10f
-            dark -> .075f
-            luminance < .35f -> .08f
-            else -> .85f
-        }
-        val highlight = lerp(color, Color.White, highlightAmount)
-        val edge = lerp(color, if (dark) Color.White else Color(0xFF88769F), if (dark) .16f else .23f)
+        val low = lerp(endColor, ambient, if (dark) .29f else .19f)
+        val high = lerp(color, Color.White, if (dark || luminance < .35f) .065f else .46f)
+        val insetShade = lerp(color, ambient, if (dark) .19f else .085f)
         val face = Brush.linearGradient(
-            colors = if (inset) listOf(shade, color, highlight) else listOf(highlight, color, color),
-            end = Offset(size.width * .87f, size.height),
+            colors = if (inset) listOf(insetShade, color, high) else listOf(high, color, endColor),
+            end = Offset(size.width * .91f, faceHeight),
         )
-        val faceSize = if (inset) size else Size(size.width, size.height - lip)
+        val edge = Brush.linearGradient(listOf(
+            Color.White.copy(alpha = if (dark) .22f else if (luminance < .35f) .30f else .78f),
+            Color.White.copy(alpha = if (dark) .025f else .24f),
+        ), end = Offset(size.width * .43f, faceHeight))
         onDrawBehind {
-            if (!inset) drawRoundRect(shade, cornerRadius = corner)
+            if (ambientDrawable != null) {
+                drawIntoCanvas { ambientDrawable.draw(it.nativeCanvas) }
+            } else if (castsShadow) {
+                val spread = 2.dp.toPx()
+                drawRoundRect(ambient.copy(alpha = if (dark) .21f else .085f),
+                    Offset(-spread, smallOffset - spread),
+                    Size(size.width + spread * 2, size.height + spread * 2), CornerRadius(curve + spread))
+                drawRoundRect(ambient.copy(alpha = if (dark) .24f else .10f), Offset(0f, smallOffset),
+                    size, corner)
+            }
+            if (!inset) drawRoundRect(low, cornerRadius = corner)
             drawRoundRect(face, size = faceSize, cornerRadius = corner)
-            if (size.minDimension > 2.dp.toPx()) {
-                val half = .5.dp.toPx()
-                drawRoundRect(edge, topLeft = Offset(half, half),
-                    size = Size(faceSize.width - 2 * half, faceSize.height - 2 * half),
-                    cornerRadius = corner, style = Stroke(2 * half))
+            val stroke = (if (feature) 1.dp else .7.dp).toPx()
+            if (faceSize.minDimension > stroke * 2) {
+                drawRoundRect(edge, Offset(stroke / 2, stroke / 2),
+                    Size(faceSize.width - stroke, faceHeight - stroke),
+                    CornerRadius((curve - stroke / 2).coerceAtLeast(0f)), style = Stroke(stroke))
             }
         }
-    }.clip(RoundedCornerShape(radius))
+    }.clip(shape)
+}
 
 @Composable
 internal fun Modifier.raised(color: Color = MaterialTheme.colorScheme.surface, radius: Dp = 16.dp): Modifier =
-    softSurface(color, radius, Relief.Raised, MaterialTheme.colorScheme.isDark)
+    softSurface(color, radius, Relief.Raised, MaterialTheme.colorScheme.isDark, floatingDistance = 2.dp)
 
 @Composable
 internal fun Modifier.recessed(color: Color = MaterialTheme.colorScheme.background, radius: Dp = 16.dp): Modifier =
     softSurface(color, radius, Relief.Inset, MaterialTheme.colorScheme.isDark)
 
 @Composable
-internal fun Modifier.clay(color: Color = MaterialTheme.colorScheme.surfaceVariant, radius: Dp = 26.dp): Modifier =
-    softSurface(color, radius, Relief.Clay, MaterialTheme.colorScheme.isDark)
+internal fun Modifier.clay(color: Color = MaterialTheme.colorScheme.surfaceVariant, radius: Dp = 24.dp): Modifier =
+    softSurface(color, radius, Relief.Clay, MaterialTheme.colorScheme.isDark,
+        endColor = lerp(color, MaterialTheme.colorScheme.primaryContainer, .18f))
+
+@Composable
+internal fun Modifier.floating(
+    start: Color, end: Color, radius: Dp = 22.dp, pressed: Boolean = false,
+): Modifier = softSurface(start, radius, Relief.Clay, MaterialTheme.colorScheme.isDark, end, pressed)
+
+@Composable
+internal fun Modifier.environmentFloor(): Modifier {
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.isDark
+    return drawWithCache {
+        val floor = Brush.verticalGradient(
+            if (dark) listOf(Color(0xFF111D30), colors.background, Color(0xFF16263A))
+            else listOf(Color(0xFFF0F0FF), colors.background, Color(0xFFDDE9FC)),
+        )
+        val ice = Brush.radialGradient(
+            colors = listOf(if (dark) Color(0x445085BA) else Color(0x4777B9F3), Color.Transparent),
+            center = Offset(size.width * .92f, size.height * .17f),
+            radius = size.width.coerceAtLeast(1f) * .87f,
+        )
+        val mint = Brush.radialGradient(
+            colors = listOf(if (dark) Color(0x26329E9B) else Color(0x30ACEBDD), Color.Transparent),
+            center = Offset(0f, size.height * .47f),
+            radius = size.width.coerceAtLeast(1f) * 1.1f,
+        )
+        val seam = if (dark) Color(0x136FAACD) else Color(0x0A7CA2DB)
+        onDrawBehind {
+            drawRect(floor)
+            drawRect(ice)
+            drawRect(mint)
+            val horizon = size.height * .35f
+            for (index in 1..8) {
+                val t = index / 8f
+                val y = horizon + (size.height - horizon) * t * t
+                drawLine(seam, Offset(0f, y + size.width * .10f), Offset(size.width, y), .65.dp.toPx())
+            }
+            for (index in -2..6) {
+                drawLine(seam, Offset(size.width * (.48f + index * .065f), horizon),
+                    Offset(size.width * (index * .26f - .2f), size.height), .65.dp.toPx())
+            }
+        }
+    }
+}
+
+@Composable
+internal fun floatingPressOffset(pressed: Boolean): State<Float> {
+    val motion = LocalMotionEnabled.current && LocalAppResumed.current
+    return animateFloatAsState(if (pressed && motion) 1.5f else 0f,
+        animationSpec = if (motion) tween(100) else snap(), label = "Surface press")
+}
 
 internal val ColorScheme.isDark: Boolean get() = background.luminance() < .5f
 
@@ -132,11 +239,13 @@ internal fun SoftButton(
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val focused by source.collectIsFocusedAsState()
+    val offset = floatingPressOffset(pressed)
     val colors = MaterialTheme.colorScheme
     val face = if (enabled) color else colors.surface
     Row(
         modifier.heightIn(min = 50.dp)
-            .softSurface(face, 16.dp, if (pressed) Relief.Inset else Relief.Raised, colors.isDark)
+            .graphicsLayer { translationY = offset.value * density }
+            .softSurface(face, 16.dp, Relief.Raised, colors.isDark, pressed = pressed, floatingDistance = 2.dp)
             .then(if (focused) Modifier.focusOutline(colors.primary) else Modifier)
             .clickable(interactionSource = source, indication = ripple(), enabled = enabled,
                 role = Role.Button, onClick = onClick)

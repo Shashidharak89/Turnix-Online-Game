@@ -131,7 +131,7 @@ internal fun ReferralScreen(cache: ReferralCache, uid: String) {
                 .appendQueryParameter("referrer", "referral=${cache.code}").build().toString()
             Column(Modifier.fillMaxWidth().clay(colors.tertiaryContainer).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Art(R.drawable.turnix_referral_gift, Modifier.size(64.dp))
+                GameIllustration(R.drawable.float_gift, Modifier.size(68.dp))
                 Text("Invite friends", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Text("Potential reward: ${stats?.get("amount") ?: 50} coins per approved referral.")
                 Text("Rewards require review and credit approval.")
