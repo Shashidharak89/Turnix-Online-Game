@@ -59,3 +59,27 @@ test('authoritative match and both Firebase paths expose fleets only to their ow
   await assertFails(get(ref(c.database(),'authoritativeMatches/fleet-test')));
   await assertFails(set(ref(b.database(),'authoritativeMatches/fleet-test/version'),2));
 });
+
+test('social records are server-written, private to participants and scoped to each inbox', async () => {
+  await env.withSecurityRulesDisabled(async context => {
+    const db = context.firestore();
+    await setDoc(doc(db,'privateRooms','ROOM42'),{hostName:'A',guestName:'B',ready:{host:false,guest:false},status:'waiting'});
+    await setDoc(doc(db,'privateRooms','ROOM43'),{hostName:'A',guestName:null,ready:{host:false,guest:false},status:'waiting'});
+    await setDoc(doc(db,'privateRoomAccess','ROOM42'),{hostUid:'social-a',guestUid:'social-b'});
+    await setDoc(doc(db,'privateRoomAccess','ROOM43'),{hostUid:'social-a',guestUid:null});
+    await setDoc(doc(db,'notifications','social-a','items','notice-a'),{read:false,type:'friend_request'});
+    await setDoc(doc(db,'challengeInbox','social-a','items','challenge-a'),{status:'pending'});
+    await setDoc(doc(db,'challenges','challenge-root'),{fromUid:'social-a',toUid:'social-b',status:'pending'});
+  });
+  const a=google('social-a').firestore(), b=google('social-b').firestore(), c=google('social-c').firestore();
+  await assertSucceeds(getDoc(doc(a,'privateRooms','ROOM42')));
+  await assertSucceeds(getDoc(doc(b,'privateRooms','ROOM42')));
+  await assertFails(getDoc(doc(c,'privateRooms','ROOM42')));
+  await assertSucceeds(getDoc(doc(a,'notifications','social-a','items','notice-a')));
+  await assertFails(getDoc(doc(b,'notifications','social-a','items','notice-a')));
+  await assertSucceeds(getDoc(doc(a,'challengeInbox','social-a','items','challenge-a')));
+  await assertFails(getDoc(doc(a,'challenges','challenge-root')));
+  await assertFails(getDoc(doc(b,'challenges','challenge-root')));
+  await assertFails(setDoc(doc(a,'friendRequests','forged'),{fromUid:'social-a',toUid:'social-c',status:'accepted'}));
+  await assertFails(updateDoc(doc(a,'privateRooms','ROOM42'),{guestUid:'social-c',status:'active'}));
+});

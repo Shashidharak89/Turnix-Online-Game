@@ -12,7 +12,8 @@ function verifiedResult(match, uid, moves, layouts) {
     const players = match.get('playerIds');
     if (!players?.includes(uid))
         throw new https_1.HttpsError('permission-denied', 'Match unavailable');
-    if (match.get('protocolVersion') !== 1 || !['active', 'won', 'draw'].includes(match.get('status'))) {
+    if (match.get('protocolVersion') !== 1 || match.get('mode') !== 'random' ||
+        !['active', 'won', 'draw'].includes(match.get('status'))) {
         throw new https_1.HttpsError('failed-precondition', 'Match is not eligible for finalization');
     }
     const state = (0, games_js_1.replay)(match.get('game'), players, moves, layouts);

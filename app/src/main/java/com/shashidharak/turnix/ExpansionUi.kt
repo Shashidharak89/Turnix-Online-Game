@@ -123,6 +123,8 @@ internal fun ArenaOnline(vm: TurnixViewModel, leave: () -> Unit) {
             showRewardCoin = rewarded, rewardKey = "arena_coin_${battle.id}",
         )
         ArenaContent(battle.game, state, side, false, false, boardKey = "online_${battle.id}") {}
+        if (!battle.cached) Action(if (vm.rematchWaitingForRival) "Rematch request sent" else "Request rematch",
+            vm::requestRematch, !vm.busy && !vm.rematchWaitingForRival, ButtonKind.Secondary)
         Action("Play again", { vm.findMatch(battle.game) }, !battle.cached && !vm.busy)
         Action("Back to home", { vm.go(Page.Home) }, !vm.busy, ButtonKind.Secondary)
         return
@@ -778,6 +780,8 @@ internal fun OnlineFleet(vm: TurnixViewModel, leave: () -> Unit) {
         },
             eventKey = if (win) "fleet_win_${battle.id}" else null,
             showRewardCoin = rewarded, rewardKey = "fleet_coin_${battle.id}")
+        if (!battle.cached) Action(if (vm.rematchWaitingForRival) "Rematch request sent" else "Request rematch",
+            vm::requestRematch, !vm.busy && !vm.rematchWaitingForRival, ButtonKind.Secondary)
         Action("Play again", { vm.findMatch(GameKind.Battleship) }, !vm.busy && !battle.cached)
         Action("Back to home", { vm.go(Page.Home) }, !vm.busy, ButtonKind.Secondary)
         return

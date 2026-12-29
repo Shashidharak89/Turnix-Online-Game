@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.mirrorOnlineMatch = exports.leaveOnlineMatch = exports.onOnlineMatchFinalized = exports.submitOnlineMove = exports.placeOnlineFleet = exports.cancelOnlineSearch = exports.createOnlineMatch = exports.getReferralHistory = exports.administerReferral = exports.attachReferral = exports.getReferralCode = exports.claimDailyCheckIn = exports.getDailyCheckIn = exports.refreshSeasonArchive = exports.claimMissionReward = void 0;
+exports.mirrorOnlineMatch = exports.leaveOnlineMatch = exports.onOnlineMatchFinalized = exports.submitOnlineMove = exports.placeOnlineFleet = exports.cancelOnlineSearch = exports.createOnlineMatch = exports.publishAnnouncement = exports.markNotificationsRead = exports.listNotifications = exports.setNotificationPreferences = exports.registerNotificationToken = exports.respondRematch = exports.requestRematch = exports.listSentChallenges = exports.cancelFriendChallenge = exports.respondFriendChallenge = exports.createFriendChallenge = exports.setPrivateRoomReady = exports.joinPrivateRoom = exports.createPrivateRoom = exports.blockPlayer = exports.removeFriend = exports.cancelFriendRequest = exports.respondFriendRequest = exports.sendFriendRequest = exports.listFriendRequests = exports.listFriends = exports.findPublicPlayer = exports.getPublicPlayer = exports.getReferralHistory = exports.administerReferral = exports.attachReferral = exports.getReferralCode = exports.claimDailyCheckIn = exports.getDailyCheckIn = exports.refreshSeasonArchive = exports.claimMissionReward = void 0;
 const security_js_1 = require("./security.js");
 const app_1 = require("firebase-admin/app");
 const firestore_1 = require("firebase-admin/firestore");
@@ -24,6 +24,30 @@ Object.defineProperty(exports, "getReferralCode", { enumerable: true, get: funct
 Object.defineProperty(exports, "attachReferral", { enumerable: true, get: function () { return referrals_js_1.attachReferral; } });
 Object.defineProperty(exports, "administerReferral", { enumerable: true, get: function () { return referrals_js_1.administerReferral; } });
 Object.defineProperty(exports, "getReferralHistory", { enumerable: true, get: function () { return referrals_js_1.getReferralHistory; } });
+var social_js_1 = require("./social.js");
+Object.defineProperty(exports, "getPublicPlayer", { enumerable: true, get: function () { return social_js_1.getPublicPlayer; } });
+Object.defineProperty(exports, "findPublicPlayer", { enumerable: true, get: function () { return social_js_1.findPublicPlayer; } });
+Object.defineProperty(exports, "listFriends", { enumerable: true, get: function () { return social_js_1.listFriends; } });
+Object.defineProperty(exports, "listFriendRequests", { enumerable: true, get: function () { return social_js_1.listFriendRequests; } });
+Object.defineProperty(exports, "sendFriendRequest", { enumerable: true, get: function () { return social_js_1.sendFriendRequest; } });
+Object.defineProperty(exports, "respondFriendRequest", { enumerable: true, get: function () { return social_js_1.respondFriendRequest; } });
+Object.defineProperty(exports, "cancelFriendRequest", { enumerable: true, get: function () { return social_js_1.cancelFriendRequest; } });
+Object.defineProperty(exports, "removeFriend", { enumerable: true, get: function () { return social_js_1.removeFriend; } });
+Object.defineProperty(exports, "blockPlayer", { enumerable: true, get: function () { return social_js_1.blockPlayer; } });
+Object.defineProperty(exports, "createPrivateRoom", { enumerable: true, get: function () { return social_js_1.createPrivateRoom; } });
+Object.defineProperty(exports, "joinPrivateRoom", { enumerable: true, get: function () { return social_js_1.joinPrivateRoom; } });
+Object.defineProperty(exports, "setPrivateRoomReady", { enumerable: true, get: function () { return social_js_1.setPrivateRoomReady; } });
+Object.defineProperty(exports, "createFriendChallenge", { enumerable: true, get: function () { return social_js_1.createFriendChallenge; } });
+Object.defineProperty(exports, "respondFriendChallenge", { enumerable: true, get: function () { return social_js_1.respondFriendChallenge; } });
+Object.defineProperty(exports, "cancelFriendChallenge", { enumerable: true, get: function () { return social_js_1.cancelFriendChallenge; } });
+Object.defineProperty(exports, "listSentChallenges", { enumerable: true, get: function () { return social_js_1.listSentChallenges; } });
+Object.defineProperty(exports, "requestRematch", { enumerable: true, get: function () { return social_js_1.requestRematch; } });
+Object.defineProperty(exports, "respondRematch", { enumerable: true, get: function () { return social_js_1.respondRematch; } });
+Object.defineProperty(exports, "registerNotificationToken", { enumerable: true, get: function () { return social_js_1.registerNotificationToken; } });
+Object.defineProperty(exports, "setNotificationPreferences", { enumerable: true, get: function () { return social_js_1.setNotificationPreferences; } });
+Object.defineProperty(exports, "listNotifications", { enumerable: true, get: function () { return social_js_1.listNotifications; } });
+Object.defineProperty(exports, "markNotificationsRead", { enumerable: true, get: function () { return social_js_1.markNotificationsRead; } });
+Object.defineProperty(exports, "publishAnnouncement", { enumerable: true, get: function () { return social_js_1.publishAnnouncement; } });
 const sessions = db.collection('onlineSessions');
 const matches = db.collection('onlineMatches');
 const fleets = db.collection('onlineFleets');
@@ -69,7 +93,7 @@ exports.createOnlineMatch = (0, https_1.onCall)(callable, async (req) => {
                 const players = [other, uid];
                 const setup = game === 'mini_battleship';
                 tx.create(match, {
-                    protocolVersion: 1, game, playerIds: players, names: { [other]: opponent.get('displayName') ?? 'Player',
+                    protocolVersion: 1, mode: 'random', game, playerIds: players, names: { [other]: opponent.get('displayName') ?? 'Player',
                         [uid]: profile.get('displayName') ?? 'Player' }, status: 'active',
                     version: 0, moves: [], ready: [false, false],
                     gameState: setup ? null : initialState(game, players),
@@ -165,7 +189,7 @@ exports.submitOnlineMove = (0, https_1.onCall)(callable, async (req) => {
             const gameState = { ...publicState, recent: moves.slice(-4).map(move => move.action),
                 shotsX: Object.fromEntries(shots[0].map(cell => [cell, hits[0].includes(cell) ? 2 : 1])),
                 shotsO: Object.fromEntries(shots[1].map(cell => [cell, hits[1].includes(cell) ? 2 : 1])) };
-            if (state.ended && match.get('protocolVersion') === 1)
+            if (state.ended && match.get('protocolVersion') === 1 && match.get('mode') === 'random')
                 await (0, rewards_js_1.settleReward)(tx, match, uid, moves, layouts, completedAt);
             tx.update(match.ref, { moves, gameState, version: match.get('version') + 1,
                 deadlineMs: Date.now() + 30_000, ...(state.ended ? { completedAt: firestore_1.FieldValue.serverTimestamp() } : {}),
@@ -200,6 +224,8 @@ exports.onOnlineMatchFinalized = (0, https_1.onCall)(callable, async (req) => {
         if (!['won', 'draw'].includes(match.get('status'))) {
             throw new https_1.HttpsError('failed-precondition', 'Match is incomplete or ineligible');
         }
+        if (match.get('mode') !== 'random')
+            return { amount: 0 };
         const layouts = await readLayouts(tx, id, match.get('game'), players);
         try {
             const recordedAt = match.get('completedAt');

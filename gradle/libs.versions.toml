@@ -14,6 +14,7 @@ firebase-bom = { module = "com.google.firebase:firebase-bom", version = "33.16.0
 firebase-auth = { module = "com.google.firebase:firebase-auth" }
 firebase-firestore = { module = "com.google.firebase:firebase-firestore" }
 firebase-functions = { module = "com.google.firebase:firebase-functions" }
+firebase-messaging = { module = "com.google.firebase:firebase-messaging" }
 install-referrer = { module = "com.android.installreferrer:installreferrer", version = "2.2" }
 firebase-database = { module = "com.google.firebase:firebase-database" }
 firebase-appcheck-playintegrity = { module = "com.google.firebase:firebase-appcheck-playintegrity" }

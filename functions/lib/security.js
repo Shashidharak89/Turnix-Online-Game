@@ -20,7 +20,7 @@ function verifiedCaller(req) {
 }
 exports.callableOptions = { enforceAppCheck: true, region: 'asia-southeast1',
     minInstances: 0, maxInstances: 5, memory: '256MiB', timeoutSeconds: 30 };
-const defaults = { matchmaking: 12, gameplay: 90, economy: 24, referrals: 20 };
+const defaults = { matchmaking: 12, gameplay: 90, economy: 24, referrals: 20, social: 30 };
 async function enforceRequestLimit(uid, group, now = Date.now()) {
     const configured = Number(process.env[`TURNIX_LIMIT_${group.toUpperCase()}`]);
     const limit = Number.isSafeInteger(configured) && configured > 0 && configured <= 300

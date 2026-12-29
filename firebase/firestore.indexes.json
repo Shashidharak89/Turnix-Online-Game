@@ -27,7 +27,48 @@
           "order": "DESCENDING"
         }
       ]
+    },
+    {
+      "collectionGroup": "items",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath":"status","order":"ASCENDING"},
+        {"fieldPath":"createdAt","order":"DESCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "items",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath":"read","order":"ASCENDING"},
+        {"fieldPath":"createdAt","order":"DESCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "challenges",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath":"fromUid","order":"ASCENDING"},
+        {"fieldPath":"status","order":"ASCENDING"},
+        {"fieldPath":"createdAt","order":"DESCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "friendRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath":"fromUid","order":"ASCENDING"},
+        {"fieldPath":"status","order":"ASCENDING"},
+        {"fieldPath":"createdAt","order":"DESCENDING"}
+      ]
     }
   ],
-  "fieldOverrides": []
+  "fieldOverrides": [
+    {"collectionGroup":"friendRequests","fieldPath":"expiresAt","ttl":true,"indexes":[]},
+    {"collectionGroup":"items","fieldPath":"expiresAt","ttl":true,"indexes":[]},
+    {"collectionGroup":"challenges","fieldPath":"expiresAt","ttl":true,"indexes":[]},
+    {"collectionGroup":"privateRooms","fieldPath":"expiresAt","ttl":true,"indexes":[]},
+    {"collectionGroup":"rematchRequests","fieldPath":"expiresAt","ttl":true,"indexes":[]},
+    {"collectionGroup":"recipients","fieldPath":"expiresAt","ttl":true,"indexes":[]}
+  ]
 }

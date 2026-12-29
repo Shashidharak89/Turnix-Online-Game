@@ -1,6 +1,8 @@
 package com.shashidharak.turnix
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
@@ -34,6 +36,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -50,6 +53,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
 
 internal val Bg = Color(0xFF131124)
 internal val Panel = Color(0xFF211C38)
@@ -138,7 +145,8 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
                 containerColor = Bg,
                 topBar = {
                     if (page != Page.Login && page != Page.Loading) {
-                        Header(page, battle, vm.selectedGame, vm.profile, ::back, { menuOpen = true }) {
+                        Header(page, battle, vm.selectedGame, vm.profile, ::back, { menuOpen = true }, vm.notificationUnread,
+                            { navigate(Page.Notifications) }) {
                             if (!vm.busy) navigate(Page.Coins)
                         }
                     }
@@ -199,6 +207,10 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
                             }
                             Page.Referrals -> ReferralScreen(referralCache)
                             Page.Leaderboard -> Unit
+                            Page.Friends -> FriendsScreen(vm)
+                            Page.PrivateRoom -> PrivateRoomScreen(vm)
+                            Page.Challenges -> ChallengesScreen(vm)
+                            Page.Notifications -> NotificationCenterScreen(vm)
                             Page.Home -> Home(vm, ::navigate)
                             Page.GameSelection -> GameSelection(vm.selectedGame, vm.busy, { vm.findMatch() }) { vm.go(Page.Practice) }
                             Page.Queue -> Queue(vm)
@@ -216,7 +228,8 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
                                 { vm.findMatch(GameKind.TicTacToe) }, { navigate(Page.History) }, { navigate(Page.Checkin) })
                             Page.History -> History(vm)
                             Page.Profile -> ProfileScreen(vm.profile, vm.loginStreak, ::navigate)
-                            Page.Settings -> Settings(vm.haptics, vm::setVibration, vm.animationsEnabled, vm::setAnimations, ::navigate) {
+                            Page.Settings -> Settings(vm.haptics, vm::setVibration, vm.animationsEnabled, vm::setAnimations,
+                                vm.notificationPushEnabled, vm::setPushNotifications, ::navigate) {
                                 scope.launch { signOut() }
                             }
                             Page.Privacy -> Privacy()
@@ -271,10 +284,14 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
 
 @Composable
 private fun Header(page: Page, battle: Battle?, game: GameKind, profile: Profile, back: () -> Unit,
-                   account: () -> Unit, wallet: () -> Unit) {
+                   account: () -> Unit, unread: Int, notifications: () -> Unit, wallet: () -> Unit) {
     val title = when (page) {
         Page.Referrals -> "Refer & Earn"
         Page.Leaderboard -> "Leaderboard"
+        Page.Friends -> "Friends"
+        Page.PrivateRoom -> "Private battle room"
+        Page.Challenges -> "Challenges"
+        Page.Notifications -> "Notifications"
         Page.Home -> "Turnix"
         Page.GameSelection -> game.title
         Page.Queue -> "Online battle"
@@ -318,6 +335,13 @@ private fun Header(page: Page, battle: Battle?, game: GameKind, profile: Profile
                     Coin(22)
                     Text(profile.coins?.toString() ?: "—", color = Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                         maxLines = 1)
+                }
+            }
+            Box {
+                IconButton(onClick = notifications, modifier = Modifier.size(45.dp)) { Text("🔔", fontSize = 20.sp) }
+                if (unread > 0) Surface(color = Pink, shape = CircleShape,
+                    modifier = Modifier.align(Alignment.TopEnd).size(18.dp), contentColor = Bg) {
+                    Box(contentAlignment = Alignment.Center) { Text(if (unread > 99) "99+" else unread.toString(), fontSize = 9.sp, fontWeight = FontWeight.Bold) }
                 }
             }
         }
@@ -400,6 +424,11 @@ private fun Home(vm: TurnixViewModel, navigate: (Page) -> Unit) {
     }
     MenuRow("Refer & Earn", enabled = !vm.busy) { navigate(Page.Referrals) }
     MenuRow("Leaderboard", enabled = !vm.busy) { navigate(Page.Leaderboard) }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(Page.Friends to "Friends", Page.PrivateRoom to "Private room", Page.Challenges to "Challenges")
+            .forEach { (target,label) -> OutlinedButton(onClick = { navigate(target) }, modifier = Modifier.weight(1f)) { Text(label, fontSize = 11.sp) } }
+    }
+    MenuRow("Notification centre${if (vm.notificationUnread > 0) " · ${vm.notificationUnread} unread" else ""}") { navigate(Page.Notifications) }
     Text("All games", fontSize = 21.sp, fontWeight = FontWeight.Bold)
     GameKind.entries.chunked(2).forEach { pair ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -529,6 +558,8 @@ private fun Online(vm: TurnixViewModel, confirm: () -> Unit) {
             { vm.go(Page.Home) }, if (battle.cached) "Waiting for the server to confirm the result." else null,
             eventKey = if (won && !battle.cached) "ttt_win_${battle.id}" else null,
             rewardKey = "ttt_coin_${battle.id}")
+        if (!battle.cached) Action(if (vm.rematchWaitingForRival) "Rematch request sent" else "Request rematch",
+            vm::requestRematch, !vm.busy && !vm.rematchWaitingForRival, ButtonKind.Secondary)
         return
     }
 
@@ -732,7 +763,12 @@ private fun ProfileScreen(profile: Profile, streak: Int, navigate: (Page) -> Uni
 @Composable
 private fun Settings(vibration: Boolean, toggle: (Boolean) -> Unit,
                      animations: Boolean, toggleAnimations: (Boolean) -> Unit,
+                     pushEnabled: Boolean, togglePush: (Boolean) -> Unit,
                      navigate: (Page) -> Unit, signOut: () -> Unit) {
+    val context = LocalContext.current
+    val permissionRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) togglePush(true)
+    }
     Text("GAMEPLAY", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Muted)
     CardBox {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -749,6 +785,21 @@ private fun Settings(vibration: Boolean, toggle: (Boolean) -> Unit,
                 Text("Subtle icon and move effects", color = Muted, fontSize = 12.sp)
             }
             Switch(animations, toggleAnimations, modifier = Modifier.semantics { contentDescription = "Enable animations" })
+        }
+    }
+    Text("NOTIFICATIONS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Muted)
+    CardBox {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Push notifications", fontWeight = FontWeight.Bold)
+                Text("Optional alerts for friends and battles", color = Muted, fontSize = 12.sp)
+            }
+            Switch(pushEnabled, { enabled ->
+                if (!enabled) togglePush(false)
+                else if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                    permissionRequest.launch(Manifest.permission.POST_NOTIFICATIONS)
+                else togglePush(true)
+            })
         }
     }
     Spacer(Modifier.height(12.dp))
@@ -770,7 +821,7 @@ private fun Privacy() {
 @Composable
 private fun About() {
     Spacer(Modifier.height(20.dp))
-    Brand(102, "Version 1.0")
+    Brand(102, "Version 1.1.5")
     Spacer(Modifier.height(12.dp))
     Info("Play your way", "A home for quick competitive games.")
     Info("Fair battles", "Compete online or practice with a bot.")
@@ -828,6 +879,10 @@ private fun AccountMenu(profile: Profile, enabled: Boolean, close: () -> Unit,
                     MenuRow("Settings", R.drawable.turnix_menu_3, enabled) { navigate(Page.Settings) }
                     MenuRow("Refer & Earn", enabled = enabled) { navigate(Page.Referrals) }
                     MenuRow("Leaderboard", enabled = enabled) { navigate(Page.Leaderboard) }
+                    MenuRow("Friends", enabled = enabled) { navigate(Page.Friends) }
+                    MenuRow("Private battle room", enabled = enabled) { navigate(Page.PrivateRoom) }
+                    MenuRow("Challenges", enabled = enabled) { navigate(Page.Challenges) }
+                    MenuRow("Notifications", enabled = enabled) { navigate(Page.Notifications) }
                     MenuRow("About Turnix", R.drawable.turnix_menu_4, enabled) { navigate(Page.About) }
                     Spacer(Modifier.weight(1f))
                     Action("Sign out", signOut, enabled, ButtonKind.Danger)

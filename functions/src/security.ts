@@ -15,7 +15,7 @@ export function verifiedCaller(req: Pick<CallableRequest, 'auth' | 'app'>): stri
 export const callableOptions = {enforceAppCheck:true, region:'asia-southeast1',
   minInstances:0, maxInstances:5, memory:'256MiB', timeoutSeconds:30} as const;
 
-const defaults = {matchmaking: 12, gameplay: 90, economy: 24, referrals: 20} as const;
+const defaults = {matchmaking: 12, gameplay: 90, economy: 24, referrals: 20, social: 30} as const;
 export type RequestGroup = keyof typeof defaults;
 
 export async function enforceRequestLimit(uid: string, group: RequestGroup, now = Date.now()) {

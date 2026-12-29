@@ -13,6 +13,11 @@ const db=getFirestore();
 export {claimMissionReward, refreshSeasonArchive} from './progression.js';
 export {getDailyCheckIn, claimDailyCheckIn} from './checkin.js';
 export {getReferralCode, attachReferral, administerReferral, getReferralHistory} from './referrals.js';
+export {getPublicPlayer, findPublicPlayer, listFriends, listFriendRequests, sendFriendRequest,
+  respondFriendRequest, cancelFriendRequest, removeFriend, blockPlayer, createPrivateRoom,
+  joinPrivateRoom, setPrivateRoomReady, createFriendChallenge, respondFriendChallenge,
+  cancelFriendChallenge, listSentChallenges, requestRematch, respondRematch, registerNotificationToken,
+  setNotificationPreferences, listNotifications, markNotificationsRead, publishAnnouncement} from './social.js';
 
 const sessions = db.collection('onlineSessions');
 const matches = db.collection('onlineMatches');
@@ -59,7 +64,7 @@ export const createOnlineMatch = onCall(callable, async req => {
         const players: [string, string] = [other, uid];
         const setup = game === 'mini_battleship';
         tx.create(match, {
-          protocolVersion: 1, game, playerIds: players, names: {[other]: opponent.get('displayName') ?? 'Player',
+          protocolVersion: 1, mode:'random', game, playerIds: players, names: {[other]: opponent.get('displayName') ?? 'Player',
             [uid]: profile.get('displayName') ?? 'Player'}, status: 'active',
           version: 0, moves: [], ready: [false, false],
           gameState: setup ? null : initialState(game, players),
@@ -150,7 +155,8 @@ export const submitOnlineMove = onCall(callable, async req => {
       const gameState = {...publicState, recent: moves.slice(-4).map(move => move.action),
         shotsX: Object.fromEntries(shots[0].map(cell => [cell, hits[0].includes(cell) ? 2 : 1])),
         shotsO: Object.fromEntries(shots[1].map(cell => [cell, hits[1].includes(cell) ? 2 : 1]))};
-      if (state.ended && match.get('protocolVersion') === 1) await settleReward(tx, match, uid, moves, layouts, completedAt);
+      if (state.ended && match.get('protocolVersion') === 1 && match.get('mode') === 'random')
+        await settleReward(tx, match, uid, moves, layouts, completedAt);
       tx.update(match.ref, {moves, gameState, version: match.get('version') + 1,
         deadlineMs: Date.now() + 30_000, ...(state.ended ? {completedAt: FieldValue.serverTimestamp()} : {}),
         status: state.winnerUid ? 'won' : state.ended ? 'draw' : 'active'});
@@ -182,6 +188,7 @@ export const onOnlineMatchFinalized = onCall(callable, async req => {
     if (!['won', 'draw'].includes(match.get('status'))) {
       throw new HttpsError('failed-precondition', 'Match is incomplete or ineligible');
     }
+    if (match.get('mode') !== 'random') return {amount:0};
     const layouts = await readLayouts(tx, id, match.get('game'), players);
     try {
       const recordedAt = match.get('completedAt');

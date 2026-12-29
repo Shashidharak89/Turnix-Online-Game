@@ -17,19 +17,22 @@ import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
-enum class Page { Referrals, Leaderboard, Login, Loading, Home, GameSelection, Queue, Online, Practice, Coins, History, Profile, Settings, Privacy, About, Checkin, Streak, Missions, Season, Medals, Calendar, MissionReward }
+enum class Page { Referrals, Leaderboard, Friends, Challenges, PrivateRoom, Notifications, Login, Loading, Home, GameSelection, Queue, Online, Practice, Coins, History, Profile, Settings, Privacy, About, Checkin, Streak, Missions, Season, Medals, Calendar, MissionReward }
 
 class TurnixViewModel(app: Application): AndroidViewModel(app) {
     private val auth = FirebaseAuth.getInstance()
     private val db = FirebaseFirestore.getInstance()
     private val repository = TurnixRepository(db)
     private val progression = ProgressionRepository(db)
+    private val socialRepository = SocialRepository(db)
     var selectedGame by mutableStateOf(GameKind.TicTacToe); private set
     var arenaPractice by mutableStateOf(Arena.initial(GameKind.NumberDuel)); private set
     var onlineFleetCells by mutableStateOf<Set<Int>>(emptySet()); private set
@@ -85,6 +88,9 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     val motionSession = MotionSessionState()
     var uid by mutableStateOf<String?>(null); private set
     private var profileListener: ListenerRegistration? = null
+    private var socialUnreadListener: ListenerRegistration? = null
+    private var challengeInboxListener: ListenerRegistration? = null
+    private var privateRoomListener: ListenerRegistration? = null
     private var sessionListener: ListenerRegistration? = null
     private var onlineVisible = false
     private var fleetReadJob: Job? = null
@@ -95,7 +101,34 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     private var botJob: Job? = null
     private var initJob: Job? = null
     private var identityJob: Job? = null
+    private var socialJob: Job? = null
+    private var socialGeneration = 0
     private var profileInitializationFinished = false
+    var publicPlayerId by mutableStateOf<String?>(null); private set
+    var friendRows by mutableStateOf<List<SocialCard>>(emptyList()); private set
+    var friendHasMore by mutableStateOf(false); private set
+    private var friendCursorMillis:Long?=null
+    private var friendCursorId:String?=null
+    var friendRequests by mutableStateOf<List<FriendRequestRow>>(emptyList()); private set
+    var friendSearch by mutableStateOf(""); private set
+    var friendSearchResult by mutableStateOf<SocialCard?>(null); private set
+    var socialLoading by mutableStateOf(false); private set
+    var socialError by mutableStateOf(false); private set
+    var socialMessage by mutableStateOf<String?>(null); private set
+    var roomCode by mutableStateOf(""); private set
+    var roomInput by mutableStateOf(""); private set
+    var roomState by mutableStateOf<RoomSnapshot?>(null); private set
+    var roomError by mutableStateOf(false); private set
+    var challengeInvites by mutableStateOf<List<ChallengeInvite>>(emptyList()); private set
+    var sentChallengeInvites by mutableStateOf<List<ChallengeInvite>>(emptyList()); private set
+    var notifications by mutableStateOf<List<SocialNotification>>(emptyList()); private set
+    var notificationsHasMore by mutableStateOf(false); private set
+    private var notificationsCursorMillis:Long?=null
+    private var notificationsCursorId:String?=null
+    var announcements by mutableStateOf<List<Announcement>>(emptyList()); private set
+    var notificationUnread by mutableIntStateOf(0); private set
+    var notificationPushEnabled by mutableStateOf(prefs.getBoolean("notificationPush",false)); private set
+    var rematchWaitingForRival by mutableStateOf(false); private set
     private var netJob: Job? = null
     private var generation = 0
     private val authListener = FirebaseAuth.AuthStateListener { a ->
@@ -109,8 +142,234 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     fun setAnimations(value: Boolean) { animationsEnabled=value; prefs.edit { putBoolean("animations",value) } }
     private fun stopListeners() {
         profileListener?.remove();sessionListener?.remove();matchListener?.remove();historyListener?.remove()
+        socialUnreadListener?.remove();challengeInboxListener?.remove();privateRoomListener?.remove()
         profileListener=null;sessionListener=null;matchListener=null;historyListener=null
+        socialUnreadListener=null;challengeInboxListener=null;privateRoomListener=null
         botJob?.cancel(); historyJob?.cancel(); fleetReadJob?.cancel(); matchId=null
+    }
+
+    private fun watchSocialUnread(user:String,gen:Int) {
+        if(socialUnreadListener!=null||uid!=user)return
+        viewModelScope.launch {
+            runCatching { socialRepository.publicPlayer() }.onSuccess { card ->
+                if(gen==generation&&uid==user)publicPlayerId=card?.playerId
+            }
+        }
+        socialUnreadListener=socialRepository.listenUnread(user) { count ->
+            if(gen==generation&&uid==user)notificationUnread=count
+        }
+        if(notificationPushEnabled) syncFcmToken(user,gen)
+    }
+
+    private fun syncFcmToken(user:String,gen:Int) {
+        viewModelScope.launch {
+            try {
+                val token=withTimeout(8_000){FirebaseMessaging.getInstance().token.await()}
+                if(gen==generation&&uid==user&&token.isNotBlank())socialRepository.registerToken(token)
+            } catch(cancelled:CancellationException){throw cancelled}
+            catch(error:Exception){FirebaseDiagnostics.log("FCM","registerToken","notificationTokens/{authenticatedUid}",error,
+                authReady=auth.currentUser!=null,region="asia-southeast1")}
+        }
+    }
+
+    fun refreshSocial() {
+        val user=uid?:return;val gen=generation
+        socialJob?.cancel();socialLoading=true;socialError=false;socialMessage=null
+        socialJob=viewModelScope.launch {
+            try {
+                val card=socialRepository.publicPlayer()
+                val friends=socialRepository.friends()
+                val requests=socialRepository.requests()
+                if(gen==generation&&uid==user){publicPlayerId=card?.playerId;friendRows=friends.cards;friendHasMore=friends.hasMore
+                    friendCursorMillis=friends.cursorMillis;friendCursorId=friends.cursorId;friendRequests=requests}
+            } catch(cancelled:CancellationException){throw cancelled}
+            catch(error:Exception){if(gen==generation){socialError=true;socialMessage=FirebaseDiagnostics.userMessage(error,"Friends could not be loaded. Retry when connected.")
+                FirebaseDiagnostics.log("Functions","loadFriends","social",error,authReady=auth.currentUser!=null,region="asia-southeast1")}}
+            finally{if(gen==generation)socialLoading=false}
+        }
+    }
+
+    fun onFriendSearchChanged(value:String){friendSearch=value.uppercase().filter{it.uppercaseChar() in '0'..'9' || it.uppercaseChar() in 'A'..'F'}.take(10);friendSearchResult=null}
+    fun searchFriend() {
+        val user=uid?:return;val gen=generation;val query=friendSearch
+        if(query.length!=10){socialMessage="Enter the complete 10-character player ID.";return}
+        socialLoading=true;socialError=false;socialMessage=null
+        viewModelScope.launch {
+            try { val result=socialRepository.search(query);if(gen==generation&&uid==user){friendSearchResult=result
+                if(result==null)socialMessage="Player ID not found."} }
+            catch(cancelled:CancellationException){throw cancelled}
+            catch(error:Exception){if(gen==generation){socialError=true;socialMessage=FirebaseDiagnostics.userMessage(error,"Player search failed. Retry.")}}
+            finally{if(gen==generation)socialLoading=false}
+        }
+    }
+
+    private fun runSocial(messageOnSuccess:String?=null,refreshFriends:Boolean=true,block:suspend()->Unit) {
+        val user=uid?:return;val gen=generation
+        socialJob?.cancel();socialLoading=true;socialError=false;socialMessage=null
+        socialJob=viewModelScope.launch {
+            try {
+                block()
+                if(gen==generation&&uid==user){
+                    socialMessage=messageOnSuccess
+                    if(refreshFriends) {
+                        val card=socialRepository.publicPlayer()
+                        val friends=socialRepository.friends()
+                        val requests=socialRepository.requests()
+                        if(gen==generation&&uid==user){publicPlayerId=card?.playerId;friendRows=friends.cards;friendHasMore=friends.hasMore
+                            friendCursorMillis=friends.cursorMillis;friendCursorId=friends.cursorId;friendRequests=requests}
+                    }
+                }
+            }
+            catch(cancelled:CancellationException){throw cancelled}
+            catch(error:Exception){if(gen==generation){socialError=true;socialMessage=FirebaseDiagnostics.userMessage(error,"Turnix could not complete that request. Retry.")
+                FirebaseDiagnostics.log("Functions","socialAction","social",error,authReady=auth.currentUser!=null,region="asia-southeast1")}}
+            finally{if(gen==generation)socialLoading=false}
+        }
+    }
+    fun loadMoreFriends(){
+        val before=friendCursorMillis?:return;val beforeId=friendCursorId?:return
+        if(!friendHasMore||socialLoading)return
+        val user=uid?:return;val gen=generation;socialLoading=true;socialError=false
+        viewModelScope.launch {
+            try {
+                val next=socialRepository.friends(before,beforeId)
+                if(gen==generation&&uid==user){friendRows=friendRows+next.cards;friendHasMore=next.hasMore
+                    friendCursorMillis=next.cursorMillis;friendCursorId=next.cursorId}
+            } catch(cancelled:CancellationException){throw cancelled}
+            catch(error:Exception){if(gen==generation){socialError=true;socialMessage=FirebaseDiagnostics.userMessage(error,"More friends could not be loaded. Retry.")}}
+            finally{if(gen==generation)socialLoading=false}
+        }
+    }
+    fun sendFriendRequest(card:SocialCard)=runSocial("Friend request sent."){socialRepository.sendFriend(card.playerId)}
+    fun respondFriendRequest(request:FriendRequestRow,accept:Boolean)=runSocial(if(accept)"Friend request accepted." else "Friend request rejected."){
+        if(request.outgoing){socialRepository.cancelFriend(request.id)}else socialRepository.respondFriend(request.id,accept)
+    }
+    fun removeFriend(card:SocialCard)=runSocial("Friend removed."){socialRepository.removeFriend(card.playerId)}
+    fun blockPlayer(card:SocialCard)=runSocial("Player blocked."){socialRepository.block(card.playerId)}
+    fun challengeFriend(card:SocialCard,game:GameKind)=runSocial("Challenge sent."){socialRepository.challenge(card.playerId,game)}
+
+    fun onRoomInputChanged(value:String){roomInput=value.uppercase().filter{it.isLetterOrDigit()}.take(6)}
+    fun createRoom(game:GameKind) {
+        val user=uid?:return;val gen=generation
+        socialLoading=true;roomError=false;socialMessage=null
+        viewModelScope.launch {
+            try {val code=socialRepository.createRoom(game);if(gen==generation&&uid==user){selectedGame=game;roomCode=code;roomInput=code;watchPrivateRoom(code);page=Page.PrivateRoom}}
+            catch(cancelled:CancellationException){throw cancelled}
+            catch(error:Exception){if(gen==generation){roomError=true;socialMessage=FirebaseDiagnostics.userMessage(error,"Room could not be created. Retry.")}}
+            finally{if(gen==generation)socialLoading=false}
+        }
+    }
+    fun joinRoom() {
+        val user=uid?:return;val gen=generation;val code=roomInput
+        if(code.length!=6){socialMessage="Enter a six-character room code.";return}
+        socialLoading=true;roomError=false;socialMessage=null
+        viewModelScope.launch {
+            try {socialRepository.joinRoom(code);if(gen==generation&&uid==user){roomCode=code;watchPrivateRoom(code);page=Page.PrivateRoom}}
+            catch(cancelled:CancellationException){throw cancelled}
+            catch(error:Exception){if(gen==generation){roomError=true;socialMessage=FirebaseDiagnostics.userMessage(error,"Room could not be joined. Check the code and retry.")}}
+            finally{if(gen==generation)socialLoading=false}
+        }
+    }
+    private fun watchPrivateRoom(code:String) {
+        privateRoomListener?.remove();roomState=null;roomError=false
+        val gen=generation;val user=uid?:return
+        privateRoomListener=socialRepository.listenRoom(code){room,error->
+            if(gen!=generation||uid!=user||roomCode!=code)return@listenRoom
+            if(error!=null){roomError=true;FirebaseDiagnostics.log("Firestore","listenPrivateRoom","privateRooms/{roomCode}",error,
+                authReady=auth.currentUser!=null);socialMessage=FirebaseDiagnostics.userMessage(error,"Room connection was interrupted. Retry.");return@listenRoom}
+            if(room==null){roomError=true;socialMessage="This room has expired or is no longer available.";return@listenRoom}
+            roomState=room
+            if(room.status=="active"&&room.matchId!=null)watchMatch(room.matchId)
+        }
+    }
+    fun setRoomReady(){val code=roomCode;if(code.isBlank())return
+        runSocial(refreshFriends=false,block={val result=socialRepository.readyRoom(code);if(result["matchId"] is String)watchMatch(result["matchId"] as String)})}
+
+    private fun watchChallengeInbox(user:String) {
+        challengeInboxListener?.remove();val gen=generation
+        challengeInboxListener=socialRepository.listenChallenges(user){items,error->
+            if(gen!=generation||uid!=user)return@listenChallenges
+            challengeInvites=items
+            if(error!=null){socialError=true;socialMessage=FirebaseDiagnostics.userMessage(error,"Challenges could not be loaded. Retry.")}
+        }
+    }
+    fun refreshChallengeInvites(){
+        val user=uid?:return;val gen=generation
+        socialLoading=true;socialError=false
+        watchChallengeInbox(user)
+        viewModelScope.launch { runCatching { socialRepository.sentChallenges() }.onSuccess { rows ->
+            if(gen==generation&&uid==user)sentChallengeInvites=rows
+        }.onFailure { error ->
+            if(gen==generation&&uid==user){socialError=true;socialMessage=FirebaseDiagnostics.userMessage(error,"Sent challenges could not be loaded.")}
+        };if(gen==generation)socialLoading=false }
+    }
+    fun openSocialMatch(id:String){watchMatch(id)}
+    fun respondChallenge(invite:ChallengeInvite,accept:Boolean) {
+        val user=uid?:return;val gen=generation
+        runSocial(if(accept)"Challenge accepted." else "Challenge declined.",refreshFriends=false) {
+            val result=socialRepository.respondChallenge(invite.id,accept)
+            if(accept&&gen==generation&&uid==user)(result["matchId"] as? String)?.let(::watchMatch)
+        }
+    }
+    fun cancelChallenge(invite:ChallengeInvite)=runSocial("Challenge cancelled.",refreshFriends=false) {
+        socialRepository.cancelChallenge(invite.id)
+        sentChallengeInvites=sentChallengeInvites.filterNot{it.id==invite.id}
+    }
+
+    fun refreshNotifications() {
+        val user=uid?:return;val gen=generation
+        socialLoading=true;socialError=false;socialMessage=null
+        viewModelScope.launch {
+            try {val result=socialRepository.notifications();val news=socialRepository.announcements()
+                if(gen==generation&&uid==user){notifications=result.items;notificationUnread=result.unreadCount;announcements=news
+                    notificationsHasMore=result.hasMore;notificationsCursorMillis=result.cursorMillis;notificationsCursorId=result.cursorId
+                    val seen=prefs.getStringSet("seen_notification_ids",emptySet()).orEmpty()
+                    val fresh=result.items.filterNot{it.id in seen}.map{it.id}
+                    if(fresh.isNotEmpty()){socialRepository.markRead(fresh);prefs.edit{putStringSet("seen_notification_ids",seen+fresh)}}}}
+            catch(cancelled:CancellationException){throw cancelled}
+            catch(error:Exception){if(gen==generation){socialError=true;socialMessage=FirebaseDiagnostics.userMessage(error,"Notifications could not be loaded. Retry.")}}
+            finally{if(gen==generation)socialLoading=false}
+        }
+    }
+    fun loadMoreNotifications(){
+        val before=notificationsCursorMillis?:return;val beforeId=notificationsCursorId?:return
+        if(!notificationsHasMore||socialLoading)return
+        val user=uid?:return;val gen=generation;socialLoading=true;socialError=false
+        viewModelScope.launch {
+            try {
+                val next=socialRepository.notifications(before,beforeId)
+                if(gen==generation&&uid==user){notifications=notifications+next.items;notificationsHasMore=next.hasMore
+                    notificationsCursorMillis=next.cursorMillis;notificationsCursorId=next.cursorId
+                    val seen=prefs.getStringSet("seen_notification_ids",emptySet()).orEmpty()
+                    val fresh=next.items.filterNot{it.id in seen}.map{it.id}
+                    if(fresh.isNotEmpty()){socialRepository.markRead(fresh);prefs.edit{putStringSet("seen_notification_ids",seen+fresh)}}}
+            } catch(cancelled:CancellationException){throw cancelled}
+            catch(error:Exception){if(gen==generation){socialError=true;socialMessage=FirebaseDiagnostics.userMessage(error,"More notifications could not be loaded. Retry.")}}
+            finally{if(gen==generation)socialLoading=false}
+        }
+    }
+    fun setPushNotifications(enabled:Boolean) {
+        notificationPushEnabled=enabled;prefs.edit{putBoolean("notificationPush",enabled)}
+        runSocial(if(enabled)"Push notifications enabled." else "Push notifications disabled.",refreshFriends=false) {
+            socialRepository.setPush(enabled)
+            if(enabled)uid?.let{syncFcmToken(it,generation)}
+        }
+    }
+    fun requestRematch() {
+        val id=match?.id?:return;val user=uid?:return;val gen=generation
+        runSocial("Rematch invitation sent. Waiting for your rival.",refreshFriends=false) {
+            val result=socialRepository.requestRematch(id)
+            if(gen==generation&&uid==user&&result["status"]=="accepted")
+                (result["matchId"] as? String)?.let(::watchMatch)
+            else if(gen==generation)rematchWaitingForRival=true
+        }
+    }
+    fun respondRematch(sourceMatchId:String,accept:Boolean) {
+        val user=uid?:return;val gen=generation
+        runSocial(if(accept)"Rematch accepted." else "Rematch declined.",refreshFriends=false) {
+            val result=socialRepository.respondRematch(sourceMatchId,accept)
+            if(accept&&gen==generation&&uid==user)(result["matchId"] as? String)?.let(::watchMatch)
+        }
     }
     private fun initAccount(user: String?) {
         generation++
@@ -123,6 +382,12 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         lastClockTime=0; seasons=emptyList(); missionBoard=null; missionReward=null; missionGrant=null; missionCache.clear()
         streakDays=emptySet(); currentSeason=null; selectedGame=GameKind.TicTacToe
         profile=Profile(); profileInitializationFinished=false; history=emptyList(); historyLoading=false; match=null; waitingUntil=null; message=null
+        socialJob?.cancel();socialGeneration++;publicPlayerId=null;friendRows=emptyList();friendRequests=emptyList()
+        friendSearchResult=null;socialLoading=false;socialError=false;socialMessage=null;roomCode="";roomInput=""
+        roomState=null;roomError=false;challengeInvites=emptyList();sentChallengeInvites=emptyList();notifications=emptyList();announcements=emptyList()
+        friendHasMore=false;friendCursorMillis=null;friendCursorId=null;notificationsHasMore=false
+        notificationsCursorMillis=null;notificationsCursorId=null
+        notificationUnread=0;rematchWaitingForRival=false
         accountError=false; historyError=false; matchError=false; profileCached=false
         page=if(user==null) Page.Login else Page.Loading
         if(user==null)return
@@ -171,6 +436,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
                 if (page == Page.Loading) {
                     page = Page.Home
                     watchSession(user, gen)
+                    watchSocialUnread(user,gen)
                 }
                 if (reconnected || (!profileCached && lastClockTime == 0L && !checkinError)) onForeground()
             }
@@ -211,6 +477,9 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         sessionListener = null
         matchListener?.remove()
         matchListener = null
+        socialUnreadListener?.remove();socialUnreadListener=null
+        challengeInboxListener?.remove();challengeInboxListener=null
+        privateRoomListener?.remove();privateRoomListener=null
         fleetReadJob?.cancel()
         fleetReadJob = null
         match = match?.copy(cached = true)
@@ -222,6 +491,10 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
             uid?.let { watchSession(it, generation) }
         }
         matchId?.takeIf { page == Page.Online }?.let(::watchMatch)
+        uid?.let { user -> watchSocialUnread(user,generation)
+            if(page==Page.Challenges)watchChallengeInbox(user)
+            if(page==Page.PrivateRoom&&roomCode.isNotBlank())watchPrivateRoom(roomCode)
+        }
     }
 
     private fun watchSession(user: String, gen: Int) {
@@ -317,8 +590,13 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
                 uid?.let { prefs.edit { putString("dismissed_match_$it", previous.id) } }
             }
             matchListener?.remove();matchListener=null;matchId=null;match=null}
+        if(target!=Page.PrivateRoom){privateRoomListener?.remove();privateRoomListener=null}
+        if(target!=Page.Challenges){challengeInboxListener?.remove();challengeInboxListener=null}
         if(target==Page.Practice) resetBot()
         page=target
+        if(target==Page.Friends)refreshSocial()
+        if(target==Page.Challenges)refreshChallengeInvites()
+        if(target==Page.Notifications)refreshNotifications()
         if(target==Page.History)listenHistory()
         if(target in listOf(Page.Streak, Page.Season, Page.Medals, Page.Missions)) refreshProgression()
         if(target==Page.Checkin || target==Page.Streak) onForeground()
@@ -461,6 +739,8 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     }
 
     private fun watchMatch(id: String) {
+        privateRoomListener?.remove();privateRoomListener=null
+        rematchWaitingForRival=false
         if (matchId == id && matchListener != null) return
         botJob?.cancel()
         historyListener?.remove()

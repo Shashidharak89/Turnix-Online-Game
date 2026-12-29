@@ -8,7 +8,8 @@ import {replay, type Game, type Move, type Fleets} from './games.js';
 export function verifiedResult(match: DocumentSnapshot, uid: string, moves: readonly Move[], layouts?: Fleets) {
   const players = match.get('playerIds') as [string, string] | undefined;
   if (!players?.includes(uid)) throw new HttpsError('permission-denied', 'Match unavailable');
-  if (match.get('protocolVersion') !== 1 || !['active', 'won', 'draw'].includes(match.get('status'))) {
+  if (match.get('protocolVersion') !== 1 || match.get('mode') !== 'random' ||
+      !['active', 'won', 'draw'].includes(match.get('status'))) {
     throw new HttpsError('failed-precondition', 'Match is not eligible for finalization');
   }
   const state = replay(match.get('game') as Game, players, moves, layouts);

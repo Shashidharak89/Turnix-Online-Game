@@ -9,7 +9,7 @@ const players = ['reward-alice', 'reward-bob'];
 const actions = values => values.map((action, i) => ({action, sequence:i+1, uid:players[i%2]}));
 const victory = actions([0,3,1,4,2]);
 const draw = actions([0,1,2,4,3,5,7,6,8]);
-const data = {protocolVersion:1, game:'ticTacToe', status:'won', playerIds:players, moves:victory};
+const data = {protocolVersion:1, mode:'random', game:'ticTacToe', status:'won', playerIds:players, moves:victory};
 const snapshot = changes => ({get: key => ({...data, ...changes})[key]});
 
 test('verified result uses replay and distinguishes draws and losses', () => {
@@ -25,6 +25,9 @@ test('rejects incomplete, unauthorized, invalid, legacy and forfeit outcomes', (
   assert.throws(() => verifiedResult(snapshot({protocolVersion:undefined}), players[0], victory), {code:'failed-precondition'});
   assert.throws(() => verifiedResult(snapshot(), players[0], victory.slice(0,4)), {code:'failed-precondition'});
   assert.throws(() => verifiedResult(snapshot(), players[0], actions([0,0])), /Cell unavailable/);
+  assert.throws(() => verifiedResult(snapshot({mode:'private'}), players[0], victory), {code:'failed-precondition'});
+  assert.throws(() => verifiedResult(snapshot({mode:'challenge'}), players[0], victory), {code:'failed-precondition'});
+  assert.throws(() => verifiedResult(snapshot({mode:'rematch'}), players[0], victory), {code:'failed-precondition'});
 });
 
 test('emulator concurrently settles exactly one reward and never creates a draw entry',

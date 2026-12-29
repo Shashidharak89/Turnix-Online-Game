@@ -5,6 +5,10 @@ service cloud.firestore {
       return request.auth != null && request.auth.token.firebase.sign_in_provider == 'google.com';
     }
     function owner(uid) { return google() && request.auth.uid == uid; }
+    function privateRoomParticipant(code) {
+      let access = get(/databases/$(database)/documents/privateRoomAccess/$(code)).data;
+      return google() && (request.auth.uid == access.hostUid || request.auth.uid == access.guestUid);
+    }
     function identity(d) {
       return d.displayName == request.auth.token.get('name', 'Player')
         && d.email == request.auth.token.get('email', '')
@@ -69,5 +73,36 @@ service cloud.firestore {
         allow get: if owner(uid) && uid in get(/databases/$(database)/documents/matches/$(id)).data.playerIds;
       }
     }
+
+    // Social records are written only by authenticated, App Check protected callables.
+    // Public player IDs resolve through callables so auth UIDs never become directory keys
+    // available to clients, and cards contain no email or wallet fields.
+    match /publicPlayers/{uid} { allow read, write: if false; }
+    match /publicPlayerIds/{id} { allow read, write: if false; }
+    match /friendships/{uid}/{path=**} { allow read, write: if false; }
+    match /friendRequests/{id} { allow read, write: if false; }
+    match /blocks/{uid}/{path=**} { allow read, write: if false; }
+    match /friendInbox/{uid}/items/{id} { allow read, write: if false; }
+    match /challengeInbox/{uid}/items/{id} {
+      allow get, list: if owner(uid);
+      allow create, update, delete: if false;
+    }
+    match /privateRoomAccess/{code} { allow read, write: if false; }
+    match /challenges/{id} { allow read, write: if false; }
+    match /privateRooms/{code} {
+      allow get: if privateRoomParticipant(code);
+      allow list, create, update, delete: if false;
+    }
+    match /rematchRequests/{matchId} {
+      allow read, write: if false;
+    }
+    match /notifications/{uid}/items/{id} {
+      allow get, list: if owner(uid);
+      allow create, update, delete: if false;
+    }
+    match /notificationPreferences/{uid} { allow get: if owner(uid); allow write: if false; }
+    match /notificationTokens/{uid} { allow read, write: if false; }
+    match /announcements/{id} { allow get, list: if google() && resource.data.published == true; allow write: if false; }
+    match /adminAudit/{id} { allow read, write: if false; }
   }
 }

@@ -26,8 +26,8 @@ android {
         applicationId = "com.shashidharak.turnix"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.1.4"
+        versionCode = 5
+        versionName = "1.1.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -76,6 +76,7 @@ dependencies {
     implementation(libs.firebase.auth)
     implementation(libs.firebase.firestore)
     implementation(libs.firebase.functions)
+    implementation(libs.firebase.messaging)
     implementation(libs.install.referrer)
     implementation(libs.firebase.database)
     implementation(libs.firebase.appcheck.playintegrity)
