@@ -172,7 +172,10 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
                         vm.message?.let { message ->
                             CardBox(color = Danger) {
                                 Text(message)
-                                TextButton(onClick = vm::clearMessage) { Text("Dismiss") }
+                                if (vm.accountError) {
+                                    Action("Retry account", vm::retryAccount)
+                                    Action("Sign out", { scope.launch { signOut() } }, kind = ButtonKind.Danger)
+                                } else TextButton(onClick = vm::clearMessage) { Text("Dismiss") }
                             }
                         }
                         if (page == Page.Online && vm.match != null && vm.matchError) {
@@ -200,10 +203,17 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
                             }
                             Page.Loading -> {
                                 Brand(100, logoMode = PlaybackMode.ON_EVENT, isColdLaunch = true)
-                                if (vm.accountError) {
-                                    Action("Retry", vm::retryAccount)
-                                    Action("Sign out", { scope.launch { signOut() } }, kind = ButtonKind.Danger)
-                                } else Loading("Preparing your account…")
+                                when (vm.startupState) {
+                                    AccountStartupState.ResolvingAuthentication -> Loading("Checking your sign-in…")
+                                    AccountStartupState.SignedOut -> Loading("Opening sign-in…")
+                                    AccountStartupState.LoadingProfile -> Loading("Loading your profile…")
+                                    AccountStartupState.CreatingProfile -> Loading("Creating your profile…")
+                                    AccountStartupState.Ready -> Loading("Opening Turnix…")
+                                    AccountStartupState.RecoverableError -> {
+                                        Text("Turnix could not prepare your account.", color = White)
+                                        Text(vm.message ?: "Check your connection and try again.", color = Muted)
+                                    }
+                                }
                             }
                             Page.Referrals -> ReferralScreen(referralCache)
                             Page.Leaderboard -> Unit
@@ -821,7 +831,7 @@ private fun Privacy() {
 @Composable
 private fun About() {
     Spacer(Modifier.height(20.dp))
-    Brand(102, "Version 1.1.5")
+    Brand(102, "Version 1.1.6")
     Spacer(Modifier.height(12.dp))
     Info("Play your way", "A home for quick competitive games.")
     Info("Fair battles", "Compete online or practice with a bot.")

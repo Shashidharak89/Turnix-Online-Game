@@ -8,7 +8,6 @@ import com.google.firebase.auth.GetTokenResult
 import com.google.firebase.functions.FirebaseFunctions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
-import kotlinx.coroutines.withTimeout
 import java.util.concurrent.TimeUnit
 
 internal enum class FirebaseGate { SIGN_IN_REQUIRED, TOKEN_UNAVAILABLE, GOOGLE_PROVIDER, APP_CHECK }
@@ -27,14 +26,14 @@ internal object FirebaseAccess {
     suspend fun requireGoogleSession(user: FirebaseUser = FirebaseAuth.getInstance().currentUser
         ?: throw FirebaseGateException(FirebaseGate.SIGN_IN_REQUIRED, "Firebase sign-in is required.")): GetTokenResult {
         var result = try {
-            withTimeout(TOKEN_TIMEOUT_MS) { user.getIdToken(false).await() }
+            withOperationDeadline(TOKEN_TIMEOUT_MS, "Firebase ID token") { user.getIdToken(false).await() }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             if (error is FirebaseAuthException && error.errorCode in setOf(
                     "ERROR_INVALID_USER_TOKEN", "ERROR_USER_TOKEN_EXPIRED")) {
                 try {
-                    withTimeout(TOKEN_TIMEOUT_MS) { user.getIdToken(true).await() }
+                    withOperationDeadline(TOKEN_TIMEOUT_MS, "Firebase ID token refresh") { user.getIdToken(true).await() }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (refreshError: Exception) {
@@ -49,7 +48,7 @@ internal object FirebaseAccess {
         var token = result.token
         if (token.isNullOrBlank()) {
             val refreshed = try {
-                withTimeout(TOKEN_TIMEOUT_MS) { user.getIdToken(true).await() }
+                withOperationDeadline(TOKEN_TIMEOUT_MS, "Firebase ID token refresh") { user.getIdToken(true).await() }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -76,7 +75,9 @@ internal object FirebaseAccess {
         var failure: Exception? = null
         for (forceRefresh in booleanArrayOf(false, true)) {
             try {
-                val token = withTimeout(TOKEN_TIMEOUT_MS) { appCheck.getAppCheckToken(forceRefresh).await().token }
+                val token = withOperationDeadline(TOKEN_TIMEOUT_MS, "Firebase App Check token") {
+                    appCheck.getAppCheckToken(forceRefresh).await().token
+                }
                 if (token.isNotBlank()) return
                 failure = IllegalStateException("App Check returned an empty token.")
             } catch (cancelled: CancellationException) {

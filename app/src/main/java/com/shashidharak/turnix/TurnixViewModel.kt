@@ -21,7 +21,6 @@ import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
@@ -104,6 +103,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     private var socialJob: Job? = null
     private var socialGeneration = 0
     private var profileInitializationFinished = false
+    private var authResolutionJob: Job? = null
     var publicPlayerId by mutableStateOf<String?>(null); private set
     var friendRows by mutableStateOf<List<SocialCard>>(emptyList()); private set
     var friendHasMore by mutableStateOf(false); private set
@@ -131,11 +131,39 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     var rematchWaitingForRival by mutableStateOf(false); private set
     private var netJob: Job? = null
     private var generation = 0
+    private val startupAuth = StartupAuthenticationReducer()
+    private var startupStartedAt = android.os.SystemClock.elapsedRealtime()
+    internal var startupState by mutableStateOf(AccountStartupState.ResolvingAuthentication)
+        private set
     private val authListener = FirebaseAuth.AuthStateListener { a ->
         val newUid = a.currentUser?.uid
-        if (newUid != uid) initAccount(newUid)
+        authResolutionJob?.cancel()
+        val changed = startupAuth.resolve(newUid)
+        startupState = startupAuth.state
+        if (changed) {
+            TurnixStartupLog.phase("authentication", android.os.SystemClock.elapsedRealtime() - startupStartedAt,
+                if (newUid == null) "signed_out" else "resolved")
+            initAccount(newUid)
+        }
     }
-    init { auth.addAuthStateListener(authListener) }
+    init {
+        auth.addAuthStateListener(authListener)
+        if (startupState == AccountStartupState.ResolvingAuthentication) startAuthenticationDeadline()
+    }
+    private fun startAuthenticationDeadline() {
+        authResolutionJob?.cancel()
+        authResolutionJob = viewModelScope.launch {
+            delay(18_000)
+            if (startupState == AccountStartupState.ResolvingAuthentication) {
+                startupAuth.recoverableError()
+                startupState = startupAuth.state
+                accountError = true
+                message = "Turnix could not resolve your sign-in state. Retry or sign out."
+                TurnixStartupLog.phase("authentication", android.os.SystemClock.elapsedRealtime() - startupStartedAt,
+                    "error", "TIMEOUT")
+            }
+        }
+    }
     fun showMessage(s: String) { message=s }
     fun clearMessage() { message=null }
     fun setVibration(value: Boolean) { haptics=value; prefs.edit { putBoolean("haptics",value) } }
@@ -164,7 +192,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     private fun syncFcmToken(user:String,gen:Int) {
         viewModelScope.launch {
             try {
-                val token=withTimeout(8_000){FirebaseMessaging.getInstance().token.await()}
+                val token=withOperationDeadline(8_000, "FCM token") { FirebaseMessaging.getInstance().token.await() }
                 if(gen==generation&&uid==user&&token.isNotBlank())socialRepository.registerToken(token)
             } catch(cancelled:CancellationException){throw cancelled}
             catch(error:Exception){FirebaseDiagnostics.log("FCM","registerToken","notificationTokens/{authenticatedUid}",error,
@@ -372,6 +400,10 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         }
     }
     private fun initAccount(user: String?) {
+        startupAuth.retry(user)
+        startupState = startupAuth.state
+        startupStartedAt = android.os.SystemClock.elapsedRealtime()
+        val accountStartedAt = startupStartedAt
         generation++
         val gen=generation
         initJob?.cancel(); identityJob?.cancel(); netJob?.cancel(); checkinJob?.cancel(); progressionJob?.cancel()
@@ -390,7 +422,11 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         notificationUnread=0;rematchWaitingForRival=false
         accountError=false; historyError=false; matchError=false; profileCached=false
         page=if(user==null) Page.Login else Page.Loading
-        if(user==null)return
+        if (user == null) {
+            TurnixStartupLog.phase("account", 0, "signed_out")
+            return
+        }
+        var latestProfileSnapshot: DocumentSnapshot? = null
         profileListener = db.collection("users").document(user)
             .addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
                 if (gen != generation || uid != user) return@addSnapshotListener
@@ -398,56 +434,64 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
                     FirebaseDiagnostics.log("Firestore", "listenProfile", "users/{authenticatedUid}", error,
                         authReady = auth.currentUser != null)
                     accountError = true
-                    if (profile.coins == null) message = FirebaseDiagnostics.userMessage(
+                    message = FirebaseDiagnostics.userMessage(
                         error, "Profile and wallet are temporarily unavailable. Retry when connected.")
+                    if (startupState != AccountStartupState.Ready && profile.coins == null) {
+                        startupAuth.recoverableError()
+                        startupState = startupAuth.state
+                        TurnixStartupLog.phase("profile_listener", android.os.SystemClock.elapsedRealtime() - accountStartedAt,
+                            "error", (error as? FirebaseFirestoreException)?.code?.name ?: "FIRESTORE")
+                    }
                     return@addSnapshotListener
                 }
+                if (snap != null) latestProfileSnapshot = snap
                 if (snap == null || !snap.exists()) {
                     if (snap?.metadata?.isFromCache == true || !profileInitializationFinished) return@addSnapshotListener
                     accountError = true
                     message = "Your profile could not be loaded. Retry when connected."
+                    if (startupState != AccountStartupState.Ready) {
+                        startupAuth.recoverableError()
+                        startupState = startupAuth.state
+                        TurnixStartupLog.phase("profile_listener", android.os.SystemClock.elapsedRealtime() - accountStartedAt,
+                            "error", "PROFILE_MISSING")
+                    }
                     return@addSnapshotListener
                 }
                 if (snap.metadata.hasPendingWrites()) return@addSnapshotListener
-                profile = Profile(
-                    snap.getString("displayName").orEmpty(), snap.getString("email").orEmpty(),
-                    snap.getString("role").orEmpty(), snap.getLong("coins"), snap.getString("photoUrl").orEmpty()
-                )
-                val observedCheckin = Checkin.read(snap)
-                if (observedCheckin.day >= checkin.day) checkin = observedCheckin
-                loginStreak = snap.getLong("loginStreak")?.toInt() ?: checkin.effective(today.toEpochDay())
-                longestLoginStreak = snap.getLong("longestLoginStreak")?.toInt() ?: checkin.longest
-                if (lastClockTime == 0L && bootCount >= 0 && prefs.getInt("daily_boot_$user", -2) == bootCount) {
-                    val anchor = prefs.getLong("daily_time_$user", 0)
-                    val elapsed = prefs.getLong("daily_elapsed_$user", -1)
-                    val current = android.os.SystemClock.elapsedRealtime()
-                    if (anchor > 0 && elapsed in 0..current &&
-                        TurnixCalendar.date(anchor) == TurnixCalendar.date(anchor + current - elapsed) &&
-                        snap.getLong("lastEligibleLoginDay") == TurnixCalendar.date(anchor).toEpochDay()) {
-                        lastClockTime = anchor
-                        lastClockElapsed = elapsed
-                        today = TurnixCalendar.date(anchor)
-                        checkinReady = true
-                    }
-                }
-                val reconnected = profileCached && !snap.metadata.isFromCache
-                profileCached = snap.metadata.isFromCache
-                accountError = false
-                if (page == Page.Loading) {
-                    page = Page.Home
-                    watchSession(user, gen)
-                    watchSocialUnread(user,gen)
-                }
-                if (reconnected || (!profileCached && lastClockTime == 0L && !checkinError)) onForeground()
+                applyStartupProfile(snap, user, gen, accountStartedAt)
             }
 
         initJob=viewModelScope.launch {
             try {
                 val account = auth.currentUser?.takeIf { it.uid == user }
                     ?: throw FirebaseGateException(FirebaseGate.SIGN_IN_REQUIRED, "Firebase sign-in is required.")
-                repository.ensureProfile(account)
+                if (startupState != AccountStartupState.Ready) {
+                    startupState = AccountStartupState.LoadingProfile
+                    TurnixStartupLog.phase("profile_loading", android.os.SystemClock.elapsedRealtime() - accountStartedAt, "started")
+                }
+                val snapshot = withOperationDeadline(18_000, "Account startup") {
+                    repository.ensureProfile(account) {
+                        if (gen == generation && uid == user) {
+                            startupAuth.creating()
+                            startupState = startupAuth.state
+                            TurnixStartupLog.phase("profile_creation", android.os.SystemClock.elapsedRealtime() - accountStartedAt, "started")
+                        }
+                    }
+                }
                 if (gen != generation || auth.currentUser?.uid != user) return@launch
                 profileInitializationFinished = true
+                // Reconcile the profile returned by ensureProfile directly. A missing listener event can
+                // no longer leave the account on Loading after successful creation.
+                val current = latestProfileSnapshot
+                if (current == null || !current.exists() || current.metadata.hasPendingWrites()) {
+                    latestProfileSnapshot = snapshot
+                    applyStartupProfile(snapshot, user, gen, accountStartedAt)
+                } else if (profile.coins == null) {
+                    applyStartupProfile(current, user, gen, accountStartedAt)
+                }
+                if (startupState == AccountStartupState.Ready) {
+                    TurnixStartupLog.phase("profile_ready", android.os.SystemClock.elapsedRealtime() - accountStartedAt, "success")
+                }
                 identityJob = viewModelScope.launch {
                     try { repository.syncProfileIdentity(account) }
                     catch (cancelled: CancellationException) { throw cancelled }
@@ -465,10 +509,61 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
                     if (profile.coins == null) {
                         accountError = true
                         message = FirebaseDiagnostics.userMessage(e, "Profile and wallet are temporarily unavailable. Retry when connected.")
+                        startupAuth.recoverableError()
+                        startupState = startupAuth.state
+                        TurnixStartupLog.phase("profile_prepare", android.os.SystemClock.elapsedRealtime() - accountStartedAt,
+                            "error", when (e) {
+                                is FirebaseOperationTimeoutException -> "TIMEOUT"
+                                is FirebaseFirestoreException -> e.code.name
+                                is FirebaseGateException -> if (e.cause is FirebaseOperationTimeoutException) "TIMEOUT" else e.gate.name
+                                else -> e.javaClass.simpleName
+                            })
                     }
                 }
             }
         }
+    }
+
+    private fun applyStartupProfile(
+        snap: DocumentSnapshot,
+        user: String,
+        gen: Int,
+        accountStartedAt: Long,
+    ) {
+        if (gen != generation || uid != user || !snap.exists() || snap.metadata.hasPendingWrites()) return
+        profile = Profile(
+            snap.getString("displayName").orEmpty(), snap.getString("email").orEmpty(),
+            snap.getString("role").orEmpty(), snap.getLong("coins"), snap.getString("photoUrl").orEmpty()
+        )
+        val observedCheckin = Checkin.read(snap)
+        if (observedCheckin.day >= checkin.day) checkin = observedCheckin
+        loginStreak = snap.getLong("loginStreak")?.toInt() ?: checkin.effective(today.toEpochDay())
+        longestLoginStreak = snap.getLong("longestLoginStreak")?.toInt() ?: checkin.longest
+        if (lastClockTime == 0L && bootCount >= 0 && prefs.getInt("daily_boot_$user", -2) == bootCount) {
+            val anchor = prefs.getLong("daily_time_$user", 0)
+            val elapsed = prefs.getLong("daily_elapsed_$user", -1)
+            val current = android.os.SystemClock.elapsedRealtime()
+            if (anchor > 0 && elapsed in 0..current &&
+                TurnixCalendar.date(anchor) == TurnixCalendar.date(anchor + current - elapsed) &&
+                snap.getLong("lastEligibleLoginDay") == TurnixCalendar.date(anchor).toEpochDay()) {
+                lastClockTime = anchor
+                lastClockElapsed = elapsed
+                today = TurnixCalendar.date(anchor)
+                checkinReady = true
+            }
+        }
+        val reconnected = profileCached && !snap.metadata.isFromCache
+        profileCached = snap.metadata.isFromCache
+        accountError = false
+        startupAuth.ready()
+        startupState = startupAuth.state
+        if (page == Page.Loading) {
+            page = Page.Home
+            watchSession(user, gen)
+            watchSocialUnread(user, gen)
+        }
+        if (reconnected || (!profileCached && lastClockTime == 0L && !checkinError)) onForeground()
+        TurnixStartupLog.phase("profile_reconciled", android.os.SystemClock.elapsedRealtime() - accountStartedAt, "success")
     }
 
     fun pauseOnlineListeners() {
@@ -571,13 +666,25 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         }
     }
 
-    fun retryAccount(){initAccount(auth.currentUser?.uid)}
+    fun retryAccount(){
+        if (!startupAuth.hasResolvedAuthentication) {
+            accountError = false
+            message = null
+            startupState = AccountStartupState.ResolvingAuthentication
+            page = Page.Loading
+            startAuthenticationDeadline()
+            auth.removeAuthStateListener(authListener)
+            auth.addAuthStateListener(authListener)
+        } else initAccount(auth.currentUser?.uid)
+    }
     fun signOut(): Boolean {
         if (busy || page == Page.Queue || (page == Page.Online && (match == null || match?.status == "active"))) {
             return false
         }
+        startupState = AccountStartupState.ResolvingAuthentication
+        page = Page.Loading
+        startAuthenticationDeadline()
         auth.signOut()
-        initAccount(null)
         return true
     }
     fun go(target: Page){
@@ -1041,6 +1148,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
 
     override fun onCleared() {
         auth.removeAuthStateListener(authListener)
+        authResolutionJob?.cancel()
         stopListeners()
     }
 }

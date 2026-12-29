@@ -2,12 +2,13 @@ package com.shashidharak.turnix
 
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import com.google.firebase.functions.FirebaseFunctionsException
 import kotlinx.coroutines.tasks.await
-import kotlinx.coroutines.withTimeout
 
 sealed interface SearchResult {
     data object Idle : SearchResult
@@ -19,27 +20,57 @@ class TurnixRepository(private val db: FirebaseFirestore) {
     private fun user(uid: String) = db.collection("users").document(uid)
     private val serverTime get() = FieldValue.serverTimestamp()
 
-    suspend fun ensureProfile(account: FirebaseUser) {
+    /** Returns the concrete cached/server snapshot so startup never relies on a later listener tick. */
+    suspend fun ensureProfile(
+        account: FirebaseUser,
+        onCreating: () -> Unit = {},
+    ): DocumentSnapshot {
         val ref = user(account.uid)
-        if (withTimeout(12_000) { ref.get().await() }.exists()) return
+        val cached = try {
+            withOperationDeadline(1_500, "Cached profile read") { ref.get(Source.CACHE).await() }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        // An authorized cached profile is enough to open Home offline. The listener refreshes it later.
+        if (cached?.exists() == true) return cached
+
+        val server = withOperationDeadline(12_000, "Profile server read") {
+            ref.get(Source.SERVER).await()
+        }
+        if (server.exists()) return server
+
+        onCreating()
         val identity = identity(FirebaseAccess.requireGoogleSession(account).claims)
-        withTimeout(12_000) { db.runTransaction { tx ->
-            val profile = tx.get(ref)
-            if (!profile.exists()) {
-                tx.set(ref, identity + mapOf(
-                    "uid" to account.uid, "role" to "user", "coins" to 0, "createdAt" to serverTime
-                ))
-            }
-        }.await() }
+        withOperationDeadline(8_000, "Profile creation") {
+            db.runTransaction { tx ->
+                val profile = tx.get(ref)
+                if (!profile.exists()) {
+                    tx.set(ref, identity + mapOf(
+                        "uid" to account.uid, "role" to "user", "coins" to 0, "createdAt" to serverTime
+                    ))
+                }
+            }.await()
+        }
+        val confirmed = withOperationDeadline(5_000, "Created profile confirmation") {
+            ref.get(Source.SERVER).await()
+        }
+        if (!confirmed.exists()) {
+            throw IllegalStateException("Turnix could not confirm the account profile after creation.")
+        }
+        return confirmed
     }
 
     suspend fun syncProfileIdentity(account: FirebaseUser) {
         val identity = identity(FirebaseAccess.requireGoogleSession(account).claims)
         val ref = user(account.uid)
-        withTimeout(12_000) { db.runTransaction { tx ->
-            val profile = tx.get(ref)
-            if (profile.exists() && identity.any { (key, value) -> profile.get(key) != value }) tx.update(ref, identity)
-        }.await() }
+        withOperationDeadline(12_000, "Profile identity sync") {
+            db.runTransaction { tx ->
+                val profile = tx.get(ref)
+                if (profile.exists() && identity.any { (key, value) -> profile.get(key) != value }) tx.update(ref, identity)
+            }.await()
+        }
     }
 
     private fun identity(claims: Map<String, Any>): Map<String, Any> = mapOf(
