@@ -79,25 +79,43 @@ internal object FirebaseDiagnostics {
             FirebaseGate.TOKEN_UNAVAILABLE -> "Turnix could not verify your sign-in right now. Your account remains signed in; check your connection and retry."
             FirebaseGate.GOOGLE_PROVIDER -> "This account is not using Google sign-in. Choose a Google account and retry."
         }
+        if (cause is FirebaseOperationTimeoutException) {
+            return "The server took too long to respond. Tap Retry to try again."
+        }
         val code = when (cause) {
             is FirebaseFirestoreException -> cause.code.name
             is FirebaseFunctionsException -> cause.code.name
             is FirebaseAuthException -> cause.errorCode
             else -> ""
         }
-        return messageForCode(code, fallback)
+        return messageForCode(code, fallback, cause.message)
     }
 
-    internal fun messageForCode(code: String, fallback: String): String = when (code) {
+    internal fun isAppCheckFailure(code: String, message: String?): Boolean {
+        val normalized = message.orEmpty().lowercase()
+        return (code == "FAILED_PRECONDITION" || code == "UNAUTHENTICATED") &&
+            (normalized.contains("app check") || normalized.contains("appcheck"))
+    }
+
+    internal fun messageForCode(code: String, fallback: String, rawMessage: String? = null): String {
+        if (isAppCheckFailure(code, rawMessage)) {
+            return "App verification (App Check) rejected this request. Make sure you are using an authorized Turnix build and retry."
+        }
+        return when (code) {
             "ERROR_USER_NOT_FOUND", "ERROR_INVALID_USER_TOKEN", "ERROR_USER_TOKEN_EXPIRED" ->
                 "Your sign-in session expired. Sign in again and retry."
             "UNAUTHENTICATED" -> "Turnix could not verify this server request. Your account remains signed in; check Google sign-in and app verification, then retry."
             "PERMISSION_DENIED" ->
                 "Turnix denied access to this data. Confirm you are signed in with the correct Google account and retry."
-            "UNAVAILABLE", "DEADLINE_EXCEEDED", "INTERNAL" ->
+            "DEADLINE_EXCEEDED" ->
+                "The server took too long to respond. Tap Retry to try again."
+            "INTERNAL" ->
+                "Turnix hit a temporary server error. Tap Retry to try again."
+            "UNAVAILABLE" ->
                 "Turnix is temporarily unreachable. Check your connection and retry."
             "RESOURCE_EXHAUSTED" -> "Turnix is receiving too many requests. Wait a moment and retry."
             "FAILED_PRECONDITION" -> "This action is not available in the current game or account state."
             else -> fallback
         }
+    }
 }

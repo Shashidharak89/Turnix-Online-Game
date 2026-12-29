@@ -64,5 +64,16 @@ test('emulator preserves legacy data and settles concurrent claims once',
       const next = await processCheckIn(db,legacy.id,true,time+3*86_400_000);
       assert.equal(next.loginStreak,8);
       assert.equal(next.cycle,1);
+
+      // Existing ledger entry with stale profile lastCheckinDay repairs profile without double payout.
+      const stale = users.doc('daily-stale-profile-test');
+      await stale.set({coins:50,lastCheckinDay:today-1,currentStreak:2,longestStreak:4});
+      await stale.collection('coinTransactions').doc(`checkin-${today}`).set({amount:3,type:'daily_checkin'});
+      const repaired = await processCheckIn(db,stale.id,true,time);
+      assert.equal(repaired.awarded,false);
+      assert.equal(repaired.credited,true);
+      assert.equal(repaired.day,today);
+      assert.equal((await stale.get()).get('coins'),50);
+      assert.equal((await stale.get()).get('lastCheckinDay'),today);
     } finally { await deleteApp(app); }
   });

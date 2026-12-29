@@ -1,5 +1,8 @@
 package com.shashidharak.turnix
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
@@ -37,6 +40,13 @@ internal object FirebaseAccess {
     internal fun hasGoogleProvider(providerIds: Iterable<String>): Boolean = providerIds.any { it == "google.com" }
     internal fun belongsToExpectedAccount(currentUid: String?, expectedUid: String?): Boolean =
         currentUid != null && (expectedUid == null || currentUid == expectedUid)
+
+    internal fun hasNetworkConnection(context: Context): Boolean = runCatching {
+        val manager = context.getSystemService(ConnectivityManager::class.java) ?: return@runCatching true
+        val network = manager.activeNetwork ?: return@runCatching false
+        val capabilities = manager.getNetworkCapabilities(network) ?: return@runCatching false
+        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }.getOrDefault(true)
 
     /** Bounded request helper. Retries are opt-in and must be restricted to idempotent reads. */
     internal suspend fun <T> requestResult(
@@ -121,10 +131,12 @@ internal object FirebaseAccess {
         data: Map<String, Any> = emptyMap(),
         expectedUid: String? = null,
         retrySafe: Boolean = false,
+        timeoutMillis: Long = 30_000L,
     ): Any? {
         val callable = FirebaseFunctions.getInstance(REGION).getHttpsCallable(name)
-            .withTimeout(30, TimeUnit.SECONDS)
+            .withTimeout(timeoutMillis.coerceAtLeast(5_000L), TimeUnit.MILLISECONDS)
         val attempts = if (retrySafe) 2 else 1
+        val deadlineMs = timeoutMillis.coerceAtLeast(5_000L) + 2_000L
         repeat(attempts) { index ->
             val user = FirebaseAuth.getInstance().currentUser
             if (user == null) throw FirebaseGateException(
@@ -134,7 +146,9 @@ internal object FirebaseAccess {
             if (!hasGoogleProvider(user.providerData.map { it.providerId })) throw FirebaseGateException(
                 FirebaseGate.GOOGLE_PROVIDER, "Google sign-in is required.")
             try {
-                val response = callable.call(data).await().data
+                val response = withOperationDeadline(deadlineMs, name) {
+                    callable.call(data).await().data
+                }
                 if (!belongsToExpectedAccount(FirebaseAuth.getInstance().currentUser?.uid, expectedUid)) {
                     throw FirebaseGateException(FirebaseGate.SIGN_IN_REQUIRED,
                         "The signed-in account changed while this request was running.")

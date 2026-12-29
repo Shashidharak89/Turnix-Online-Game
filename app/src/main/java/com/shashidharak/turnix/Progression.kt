@@ -37,6 +37,56 @@ enum class MissionScope(val key: String, val label: String) {
 data class MissionWindow(val scope: MissionScope, val start: LocalDate, val end: LocalDate) {
     val id get() = "${scope.key}-${start.toEpochDay()}"
 }
+sealed interface DailyCheckInUiState {
+    data object Loading : DailyCheckInUiState
+    data object ReadyToClaim : DailyCheckInUiState
+    data object AlreadyClaimed : DailyCheckInUiState
+    data object Claiming : DailyCheckInUiState
+    data class ClaimedSuccess(val amount: Long, val cycle: Int) : DailyCheckInUiState
+    data class Error(
+        val message: String,
+        val errorCode: String,
+        val isOffline: Boolean,
+        val canRetryClaim: Boolean = false,
+    ) : DailyCheckInUiState
+}
+
+data class DailyCheckInResponse(
+    val serverTime: Long,
+    val today: Long,
+    val credited: Boolean,
+    val awarded: Boolean,
+    val amount: Long,
+    val cycle: Int,
+    val day: Long,
+    val streak: Int,
+    val longest: Int,
+    val loginStreak: Int,
+    val longestLoginStreak: Int,
+)
+
+internal fun parseDailyCheckInResponse(raw: Map<*, *>, name: String): DailyCheckInResponse {
+    fun reqLong(key: String): Long = (raw[key] as? Number)?.toLong()
+        ?: throw IllegalStateException("Malformed check-in response from $name: missing '$key'.")
+    fun optLong(key: String, fallback: Long): Long = (raw[key] as? Number)?.toLong() ?: fallback
+    val day = optLong("day", -1L)
+    val streak = optLong("streak", 0L).toInt()
+    val longest = optLong("longest", 0L).toInt()
+    return DailyCheckInResponse(
+        serverTime = reqLong("serverTime"),
+        today = reqLong("today"),
+        credited = raw["credited"] == true,
+        awarded = raw["awarded"] == true,
+        amount = optLong("amount", 0L),
+        cycle = optLong("cycle", Checkin.cycle(streak.coerceAtLeast(1)).toLong()).toInt(),
+        day = day,
+        streak = streak,
+        longest = longest,
+        loginStreak = optLong("loginStreak", streak.toLong()).toInt(),
+        longestLoginStreak = optLong("longestLoginStreak", longest.toLong()).toInt(),
+    )
+}
+
 data class Checkin(val day: Long = -1, val streak: Int = 0, val longest: Int = 0) {
     fun effective(today: Long) = if (day >= today - 1) streak else 0
     fun next(today: Long): Int = if (day == today - 1) streak + 1 else 1
@@ -68,10 +118,11 @@ class ProgressionRepository(private val db: FirebaseFirestore) {
         requireNotNull(clock.get(Source.SERVER).await().getTimestamp("time")).toDate().time
     } ?: error("Could not verify the server date.")
 
-    suspend fun dailyCheckIn(uid: String, claim: Boolean): Map<*, *> {
+    suspend fun dailyCheckIn(uid: String, claim: Boolean): DailyCheckInResponse {
         val name = if (claim) "claimDailyCheckIn" else "getDailyCheckIn"
-        return FirebaseAccess.callable(name, expectedUid = uid, retrySafe = true) as? Map<*, *>
-            ?: error("Invalid check-in response from $name.")
+        val raw = FirebaseAccess.callable(name, expectedUid = uid, retrySafe = true, timeoutMillis = 15_000L)
+            as? Map<*, *> ?: throw IllegalStateException("Invalid check-in response from $name.")
+        return parseDailyCheckInResponse(raw, name)
     }
 
     suspend fun streakDays(uid: String, today: Long): Set<Long> = coroutineScope {

@@ -58,6 +58,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     private val bootCount = android.provider.Settings.Global.getInt(
         app.contentResolver, android.provider.Settings.Global.BOOT_COUNT, -1)
     var checkinReady by mutableStateOf(false); private set
+    var checkinUiState by mutableStateOf<DailyCheckInUiState>(DailyCheckInUiState.Loading); private set
     var rewardedCheckinDay by mutableLongStateOf(-1L); private set
     var loginStreak by mutableIntStateOf(0); private set
     var longestLoginStreak by mutableIntStateOf(0); private set
@@ -415,7 +416,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         checkin=Checkin(); checkinBusy=false; checkinError=false; checkinMessage=null
         checkinAutomaticBackoff.succeeded()
         progressionBusy=false; progressionError=false; progressionMessage=null
-        checkinReady=false; rewardedCheckinDay=-1; loginStreak=0; longestLoginStreak=0
+        checkinReady=false; checkinUiState=DailyCheckInUiState.Loading; rewardedCheckinDay=-1; loginStreak=0; longestLoginStreak=0
         lastClockTime=0; seasons=emptyList(); missionBoard=null; missionReward=null; missionGrant=null; missionCache.clear()
         streakDays=emptySet(); currentSeason=null; selectedGame=GameKind.TicTacToe
         profile=Profile(); profileInitializationFinished=false; history=emptyList(); historyLoading=false; match=null; waitingUntil=null; message=null
@@ -567,7 +568,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
             watchSession(user, gen)
             watchSocialUnread(user, gen)
         }
-        if (reconnected || (!profileCached && lastClockTime == 0L && !checkinError)) onForeground()
+        if (reconnected || (lastClockTime == 0L && !checkinError)) onForeground()
         TurnixStartupLog.phase("profile_reconciled", android.os.SystemClock.elapsedRealtime() - accountStartedAt, "success")
     }
 
@@ -594,6 +595,9 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         uid?.let { user -> watchSocialUnread(user,generation)
             if(page==Page.Challenges)watchChallengeInbox(user)
             if(page==Page.PrivateRoom&&roomCode.isNotBlank())watchPrivateRoom(roomCode)
+        }
+        if (page !in listOf(Page.Loading, Page.Login) && !checkinReady && !checkinBusy) {
+            onForeground()
         }
     }
 
@@ -711,7 +715,8 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         if(target==Page.Notifications)refreshNotifications()
         if(target==Page.History)listenHistory()
         if(target in listOf(Page.Streak, Page.Season, Page.Medals, Page.Missions)) refreshProgression()
-        if(target==Page.Checkin || target==Page.Streak) onForeground()
+        if(target==Page.Checkin) syncCheckin(claim = false, explicitRetry = true)
+        else if(target==Page.Streak) onForeground()
     }
     private fun historyQuery(user: String) = db.collection("users").document(user)
         .collection("coinTransactions").orderBy("createdAt", Query.Direction.DESCENDING)
@@ -1030,32 +1035,39 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     fun onForeground() {
         if (checkinReady && TurnixCalendar.date(estimatedServerTime()) == today) return
         if (checkinAutomaticBackoff.blocked(android.os.SystemClock.elapsedRealtime())) return
-        checkinReady = false
         syncCheckin(claim = false)
     }
 
     private fun syncCheckin(claim: Boolean, explicitRetry: Boolean = false) {
         val user = uid ?: return
         val gen = generation
-        if (checkinBusy || page == Page.Loading || !onlineVisible) return
+        if (checkinBusy || page == Page.Loading) return
+        if (!explicitRetry && !onlineVisible && page != Page.Checkin && page != Page.Streak) return
         if (!explicitRetry && checkinAutomaticBackoff.blocked(android.os.SystemClock.elapsedRealtime())) return
         checkinBusy = true
         checkinError = false
         checkinMessage = null
+        checkinUiState = if (claim) DailyCheckInUiState.Claiming else DailyCheckInUiState.Loading
         checkinJob = viewModelScope.launch {
             try {
                 val result = progression.dailyCheckIn(user, claim)
                 if (gen != generation) return@launch
                 checkinAutomaticBackoff.succeeded()
-                fun number(key: String) = (result[key] as Number).toLong()
-                lastClockTime = number("serverTime")
+                lastClockTime = result.serverTime
                 lastClockElapsed = android.os.SystemClock.elapsedRealtime()
-                today = java.time.LocalDate.ofEpochDay(number("today"))
-                checkin = Checkin(number("day"), number("streak").toInt(), number("longest").toInt())
-                loginStreak = number("loginStreak").toInt()
-                longestLoginStreak = number("longestLoginStreak").toInt()
+                today = java.time.LocalDate.ofEpochDay(result.today)
+                checkin = Checkin(result.day, result.streak, result.longest)
+                loginStreak = result.loginStreak
+                longestLoginStreak = result.longestLoginStreak
                 checkinReady = true
-                if (result["awarded"] == true) rewardedCheckinDay = today.toEpochDay()
+                checkinUiState = when {
+                    result.awarded -> {
+                        rewardedCheckinDay = today.toEpochDay()
+                        DailyCheckInUiState.ClaimedSuccess(result.amount, result.cycle)
+                    }
+                    result.credited -> DailyCheckInUiState.AlreadyClaimed
+                    else -> DailyCheckInUiState.ReadyToClaim
+                }
                 prefs.edit {
                     putInt("daily_boot_$user", bootCount)
                     putLong("daily_time_$user", lastClockTime)
@@ -1072,11 +1084,29 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
                 if (gen == generation) {
-                    FirebaseDiagnostics.log("Functions", if (claim) "claimDailyCheckIn" else "getDailyCheckIn", "callable", error, authReady = auth.currentUser != null, region = "asia-southeast1")
+                    val fnName = if (claim) "claimDailyCheckIn" else "getDailyCheckIn"
+                    FirebaseDiagnostics.log("Functions", fnName, "callable", error, authReady = auth.currentUser != null, region = "asia-southeast1")
+                    val code = FirebaseDiagnostics.errorCode(error)
+                    val isOffline = !FirebaseAccess.hasNetworkConnection(getApplication())
+                    val fallback = if (isOffline) {
+                        "No internet connection detected. Connect and tap Retry."
+                    } else {
+                        "Daily check-in could not be loaded ($code). Tap Retry to try again."
+                    }
+                    val message = if (isOffline) {
+                        "No internet connection detected. Connect and tap Retry."
+                    } else {
+                        FirebaseDiagnostics.userMessage(error, fallback)
+                    }
                     checkinError = true
                     checkinAutomaticBackoff.failed(android.os.SystemClock.elapsedRealtime())
-                    checkinMessage = FirebaseDiagnostics.userMessage(error,
-                        "Daily check-in data could not be loaded. Check your connection and retry.")
+                    checkinMessage = message
+                    checkinUiState = DailyCheckInUiState.Error(
+                        message = message,
+                        errorCode = code,
+                        isOffline = isOffline,
+                        canRetryClaim = claim && checkinReady && checkin.day != today.toEpochDay(),
+                    )
                 }
             }
             finally { if (gen == generation) checkinBusy = false }

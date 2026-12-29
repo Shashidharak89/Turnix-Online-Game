@@ -19,6 +19,9 @@ function cycleReward(streak) {
     return { cycle, amount: cycle === 7 ? 10 : cycle };
 }
 exports.checkInUser = security_js_1.verifiedCaller;
+function finiteInt(value, fallback) {
+    return typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : fallback;
+}
 async function processCheckIn(db, uid, claim, now = Date.now()) {
     const today = (0, calendar_js_1.checkInDay)(now);
     const profile = db.doc(`users/${uid}`);
@@ -29,17 +32,22 @@ async function processCheckIn(db, uid, claim, now = Date.now()) {
         if (!snap.exists)
             throw new https_1.HttpsError('failed-precondition', 'Profile unavailable');
         const data = snap.data();
-        const lastClaim = data.lastCheckinDay ?? -1;
-        const lastLogin = data.lastEligibleLoginDay ?? lastClaim;
+        const lastClaim = finiteInt(data.lastCheckinDay, -1);
+        const lastLogin = finiteInt(data.lastEligibleLoginDay, lastClaim);
+        const currentStreak = finiteInt(data.currentStreak, 0);
+        const longestStreak = finiteInt(data.longestStreak, 0);
+        const existingLoginStreak = finiteInt(data.loginStreak, currentStreak);
+        const existingLongestLogin = finiteInt(data.longestLoginStreak, longestStreak);
         // Never move a day backwards if requests at midnight arrive out of order.
         if (lastLogin > today || lastClaim > today)
             throw new https_1.HttpsError('aborted', 'Refresh the current day');
-        const login = nextStreak(lastLogin, data.loginStreak ?? data.currentStreak ?? 0, data.longestLoginStreak ?? data.longestStreak ?? 0, today);
-        const checkIn = nextStreak(lastClaim, data.currentStreak ?? 0, data.longestStreak ?? 0, today);
+        const login = nextStreak(lastLogin, existingLoginStreak, existingLongestLogin, today);
+        const checkIn = nextStreak(lastClaim, currentStreak, longestStreak, today);
         const reward = cycleReward(checkIn.current);
         const existing = claim && lastClaim < today ? await tx.get(ledger) : null;
         const awarded = Boolean(existing && !existing.exists);
-        const credited = lastClaim === today || awarded || existing?.exists === true;
+        const ledgerAlreadyExists = existing?.exists === true;
+        const credited = lastClaim === today || awarded || ledgerAlreadyExists;
         const updates = {};
         if (data.lastEligibleLoginDay !== today) {
             Object.assign(updates, { lastEligibleLoginDay: today, loginStreak: login.current,
@@ -53,11 +61,20 @@ async function processCheckIn(db, uid, claim, now = Date.now()) {
                 currentStreak: checkIn.current, longestStreak: checkIn.longest, rewardCycle: reward.cycle,
                 coins: firestore_1.FieldValue.increment(reward.amount) });
         }
+        else if (ledgerAlreadyExists && lastClaim < today) {
+            // Repair stale profile marker without paying a duplicate reward.
+            Object.assign(updates, { lastCheckinDay: today, currentStreak: checkIn.current,
+                longestStreak: checkIn.longest, rewardCycle: reward.cycle });
+        }
         if (Object.keys(updates).length)
             tx.update(profile, updates);
+        const syncedStreak = awarded || (ledgerAlreadyExists && lastClaim < today)
+            ? checkIn.current : currentStreak;
+        const syncedLongest = awarded || (ledgerAlreadyExists && lastClaim < today)
+            ? checkIn.longest : longestStreak;
         return { serverTime: now, today, credited, awarded, amount: reward.amount, cycle: reward.cycle,
-            day: credited ? today : lastClaim, streak: awarded ? checkIn.current : data.currentStreak ?? 0,
-            longest: awarded ? checkIn.longest : data.longestStreak ?? 0,
+            day: credited ? today : lastClaim, streak: syncedStreak,
+            longest: syncedLongest,
             loginStreak: login.current, longestLoginStreak: login.longest };
     });
 }

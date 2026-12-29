@@ -500,24 +500,42 @@ private fun SeaGrid(ships: Set<Int>, shots: Set<Int>, hits: Set<Int>, selected: 
 
 @Composable
 internal fun CheckinScreen(vm: TurnixViewModel, visitKey: Int, streak: () -> Unit) {
-    vm.checkinMessage?.let { Info("Check-in status", it) }
-    if (!vm.checkinReady) {
-        if (vm.checkinError) Action("Retry check-in status", vm::retryDailyStatus)
-        else SkeletonScreen("checkin")
-        Action("View my streak", streak, kind = ButtonKind.Secondary)
-        return
-    }
+    val uiState = vm.checkinUiState
     val day = vm.today.toEpochDay()
     val credited = vm.checkin.day == day
     val count = vm.checkin.effective(day)
     val cycle = Checkin.cycle(if (credited) count else vm.checkin.next(day))
+
+    // Show error banner for recoverable errors without hiding valid already-loaded status.
+    if (uiState is DailyCheckInUiState.Error) {
+        Info(if (uiState.isOffline) "Offline" else "Check-in status", uiState.message)
+    } else if (vm.checkinMessage != null) {
+        Info("Check-in status", vm.checkinMessage!!)
+    }
+
+    if (!vm.checkinReady) {
+        when (uiState) {
+            is DailyCheckInUiState.Error -> {
+                Action("Retry check-in status", vm::retryDailyStatus)
+                if (uiState.isOffline) CenteredText("Reconnect to the internet to check in.")
+            }
+            DailyCheckInUiState.Loading, DailyCheckInUiState.Claiming -> SkeletonScreen("checkin")
+            else -> {
+                Action("Retry check-in status", vm::retryDailyStatus)
+            }
+        }
+        Action("View my streak", streak, kind = ButtonKind.Secondary)
+        return
+    }
+
     Column(Modifier.fillMaxWidth().depthSurface(Color(0xFF302A51), 22.dp).padding(18.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (credited) {
             MotionIcon(
                 TurnixIcon.Coin,
                 modifier = Modifier.size(58.dp),
-                mode = if (vm.rewardedCheckinDay == day) PlaybackMode.ON_EVENT else PlaybackMode.STATIC,
+                mode = if (uiState is DailyCheckInUiState.ClaimedSuccess || vm.rewardedCheckinDay == day)
+                    PlaybackMode.ON_EVENT else PlaybackMode.STATIC,
                 eventKey = "checkin_coin_$day"
             )
         } else {
@@ -533,8 +551,10 @@ internal fun CheckinScreen(vm: TurnixViewModel, visitKey: Int, streak: () -> Uni
         CenteredTitle(if (credited) "${vm.loginStreak}-day login streak" else "Day $cycle reward")
         if (credited) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                StatusBadge(true, 22, mode = if (vm.rewardedCheckinDay == day) PlaybackMode.ON_EVENT
-                    else PlaybackMode.STATIC, eventKey = "checkin_ok_$day")
+                StatusBadge(true, 22,
+                    mode = if (uiState is DailyCheckInUiState.ClaimedSuccess || vm.rewardedCheckinDay == day)
+                        PlaybackMode.ON_EVENT else PlaybackMode.STATIC,
+                    eventKey = "checkin_ok_$day")
                 Text("+${Checkin.reward(cycle)} coins credited today", color = Muted, fontSize = 13.sp)
             }
         } else {
@@ -558,13 +578,20 @@ internal fun CheckinScreen(vm: TurnixViewModel, visitKey: Int, streak: () -> Uni
             repeat(4-row.size) { Spacer(Modifier.weight(1f)) }
         }
     }
-    if (vm.checkinBusy) Loading("Verifying today’s check-in…")
-    else if (!credited) Action(if (vm.checkinError) "Retry check-in" else "Check in", vm::claimDailyCheckIn)
-    else {
-        val next = Checkin.cycle(count+1)
-        Info("Next reward", "Day $next · +${Checkin.reward(next)} coins tomorrow")
+    when {
+        uiState is DailyCheckInUiState.Claiming || vm.checkinBusy -> Loading("Verifying today’s check-in…")
+        !credited -> Action(
+            if (uiState is DailyCheckInUiState.Error) "Retry check-in" else "Check in",
+            vm::claimDailyCheckIn
+        )
+        else -> {
+            val next = Checkin.cycle(count + 1)
+            Info("Next reward", "Day $next · +${Checkin.reward(next)} coins tomorrow")
+        }
     }
-    if (vm.checkinError && !credited) CenteredText("Connect to Firebase to receive today’s reward.")
+    if (uiState is DailyCheckInUiState.Error && uiState.isOffline && !credited) {
+        CenteredText("No internet connection detected.")
+    }
     Action("View my streak", streak, kind = ButtonKind.Secondary)
 }
 
