@@ -1,11 +1,12 @@
 package com.shashidharak.turnix
 
+import com.shashidharak.turnix.ui.designsystem.*
 import android.graphics.BitmapFactory
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -29,6 +30,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -92,7 +94,7 @@ internal fun AccountAvatar(profile: Profile, size: Int, description: String? = n
             }.getOrNull()
         }
     }
-    Box(Modifier.size(size.dp).clip(CircleShape).background(Color(0xFF343354))
+    Box(Modifier.size(size.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer)
         .border(1.dp, Violet, CircleShape)
         .then(if (description == null) Modifier else Modifier.semantics { contentDescription = description }),
         contentAlignment = Alignment.Center) {
@@ -176,7 +178,13 @@ internal fun ArenaPractice(vm: TurnixViewModel) {
 @Composable
 private fun EndSummary(title: String, victory: Boolean, detail: String,
                        eventKey: String? = null, showRewardCoin: Boolean = false, rewardKey: String? = null) {
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+    val colors = MaterialTheme.colorScheme
+    val face = when {
+        victory -> colors.tertiaryContainer
+        title.contains("draw", ignoreCase = true) -> colors.surfaceVariant
+        else -> colors.errorContainer
+    }
+    Column(Modifier.fillMaxWidth().clay(face).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         StatusBadge(victory, 76,
             mode = if (eventKey != null) PlaybackMode.ON_EVENT else PlaybackMode.STATIC,
@@ -222,11 +230,13 @@ private fun ConnectBoard(s: ArenaState, legal: List<Int>, boardKey: String, tap:
     val session = LocalMotionSession.current
     val initialCells = remember(boardKey) { s.cells.toList() }
     CenteredText("Choose a column")
-    CardBox(padding = 6) {
+    Column(Modifier.fillMaxWidth().recessed(radius = 24.dp).padding(8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             repeat(6) { column ->
+                val columnSummary = (0..4).map { s.cells[it * 6 + column] }
+                    .joinToString(", ") { if (it == 0) "empty" else "Player $it" }
                 Column(Modifier.weight(1f).clip(CardShape)
-                    .semantics { contentDescription = "Column ${column + 1}" }
+                    .semantics { contentDescription = "Column ${column + 1}: $columnSummary" }
                     .clickable(enabled = column in legal, role = Role.Button) { tap(column) },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -242,27 +252,25 @@ private fun ConnectBoard(s: ArenaState, legal: List<Int>, boardKey: String, tap:
                             if (shouldDrop) {
                                 dropFraction.animateTo(
                                     targetValue = 1f,
-                                    animationSpec = keyframes {
-                                        durationMillis = 380
-                                        0f at 0
-                                        1.06f at 266
-                                        0.97f at 330
-                                        1f at 380
-                                    }
+                                    animationSpec = tween(250, easing = FastOutSlowInEasing)
                                 )
                             } else {
                                 dropFraction.snapTo(1f)
                             }
                         }
                         val startY = -(row + 1) * 44f
-                        Box(Modifier.fillMaxWidth(.9f).aspectRatio(1f).clip(CircleShape).background(Bg)) {
+                        Box(Modifier.fillMaxWidth(.9f).aspectRatio(1f).recessed(Panel, 100.dp)) {
                             if (mark != 0) Box(Modifier.fillMaxSize()
                                 .graphicsLayer {
                                     translationY = startY * (1f - dropFraction.value) * density
                                 }
-                                .clip(CircleShape)
-                                .background(markColor(mark)).then(if (cell in s.line)
-                                    Modifier.border(2.dp, White, CircleShape) else Modifier))
+                                .clay(markColor(mark), 100.dp).then(if (cell in s.line)
+                                    Modifier.border(2.dp, White, CircleShape) else Modifier),
+                                contentAlignment = Alignment.Center) {
+                                Text(mark.toString(), color = if (mark == 1) Bg else MaterialTheme.colorScheme.onPrimary,
+                                    style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clearAndSetSemantics { })
+                            }
                         }
                     }
                 }
@@ -277,11 +285,16 @@ private fun HeroBoard(s: ArenaState, side: Int, legal: List<Int>, boardKey: Stri
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(side,3-side).forEachIndexed { n, player ->
             val i = (player - 1) * 3
-            Column(Modifier.weight(1f).clip(CardShape).background(Tile).padding(12.dp),
+            Column(Modifier.weight(1f).clay(if (n == 0) Active else MaterialTheme.colorScheme.primaryContainer, 24.dp).padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(if (n == 0) "You" else "Rival", fontWeight = FontWeight.Bold)
-                val hp by animateFloatAsState(s.stats[i] / 80f, label = "Health")
-                LinearProgressIndicator(progress = { hp }, color = markColor(player))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    HeroGuardAnimated(Modifier.size(24.dp), mode = PlaybackMode.STATIC)
+                    Text(if (n == 0) "You" else "Rival", fontWeight = FontWeight.Bold)
+                }
+                val hp by animateFloatAsState(s.stats[i] / 80f,
+                    animationSpec = if (LocalMotionEnabled.current && LocalAppResumed.current) tween(160) else snap(),
+                    label = "Health")
+                SoftProgress(progress = { hp }, color = markColor(player))
                 Text("HP ${s.stats[i]} / 80", color = markColor(player))
                 Text("Energy ${s.stats[i + 1]} / 3", color = Muted, fontSize = 12.sp)
                 if (s.stats[i+2] == 1) {
@@ -307,8 +320,8 @@ private fun HeroBoard(s: ArenaState, side: Int, legal: List<Int>, boardKey: Stri
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             pair.forEachIndexed { column, (label, detail) ->
                 val index = row * 2 + column
-                Surface(onClick = { tap(index) }, enabled = index in legal, shape = CardShape, color = Panel,
-                    modifier = Modifier.weight(1f).heightIn(min = 62.dp)) {
+                Surface(onClick = { tap(index) }, enabled = index in legal, shape = CardShape, color = Color.Transparent,
+                    modifier = Modifier.weight(1f).heightIn(min = 62.dp).raised(radius = 18.dp)) {
                     Column(Modifier.padding(10.dp)) {
                         Text(label, color = if (index in legal) Mint else Muted, fontWeight = FontWeight.Bold)
                         Text(detail, fontSize = 11.sp, color = Muted)
@@ -340,7 +353,7 @@ private fun NumberBoard(s: ArenaState, legal: List<Int>, boardKey: String, tap: 
             deltaAlpha.snapTo(1f)
         }
     }
-    Column(Modifier.fillMaxWidth().depthSurface(Color(0xFF302A51), 22.dp).padding(18.dp),
+    Column(Modifier.fillMaxWidth().clay(MaterialTheme.colorScheme.primaryContainer).padding(18.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         CenteredText("SHARED TOTAL")
         Text(s.stats[0].toString(), fontSize = 48.sp, fontWeight = FontWeight.Black)
@@ -358,17 +371,14 @@ private fun NumberBoard(s: ArenaState, legal: List<Int>, boardKey: String, tap: 
             )
         }
         Spacer(Modifier.height(10.dp))
-        val progress by animateFloatAsState(s.stats[0] / 21f, label = "Total")
-        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+        val progress by animateFloatAsState(s.stats[0] / 21f,
+            animationSpec = if (motionEnabled && appResumed) tween(160) else snap(), label = "Total")
+        SoftProgress(progress = { progress }, modifier = Modifier.fillMaxWidth())
     }
     if (s.recent.isNotEmpty()) Info("Recent moves", s.recent.joinToString("   ") { "+$it" })
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(Modifier.fillMaxWidth().recessed().padding(7.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         (1..4).forEach { value ->
-            FilledTonalButton(onClick = { tap(value) }, enabled = value in legal,
-                modifier = Modifier.weight(1f).heightIn(min = 50.dp),
-                contentPadding = PaddingValues(0.dp), shape = CardShape) {
-                Text("+$value", fontSize = 19.sp, fontWeight = FontWeight.Bold)
-            }
+            SoftButton("+$value", { tap(value) }, Modifier.weight(1f), value in legal)
         }
     }
 }
@@ -380,7 +390,11 @@ private fun DotsBoard(s: ArenaState, legal: List<Int>, boardKey: String, tap: (I
     val session = LocalMotionSession.current
     val initialEdges = remember(boardKey) { s.cells.toList() }
     val edgeProgress = remember(boardKey) { List(12) { Animatable(1f) } }
-    LaunchedEffect(s.cells, boardKey) {
+    LaunchedEffect(s.cells, boardKey, motionEnabled, appResumed) {
+        if (!motionEnabled || !appResumed) {
+            edgeProgress.forEach { it.snapTo(1f) }
+            return@LaunchedEffect
+        }
         repeat(12) { edge ->
             val owner = s.cells[edge]
             if (owner != 0 && initialEdges.getOrNull(edge) != owner) {
@@ -395,13 +409,16 @@ private fun DotsBoard(s: ArenaState, legal: List<Int>, boardKey: String, tap: (I
     CenteredText("Mint ${s.stats.count { it == 1 }}  ·  Violet ${s.stats.count { it == 2 }}")
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         BoxWithConstraints(Modifier.widthIn(max = 300.dp).fillMaxWidth().aspectRatio(1f)
-            .clip(FeatureShape).background(Panel).padding(16.dp)) {
+            .recessed(Panel, 24.dp).padding(16.dp)) {
+            val edgeColors = listOf(Bg, Mint, Violet)
+            val gridColor = Line
+            val dotColor = White
             val step = maxWidth / 2
             Canvas(Modifier.fillMaxSize()) {
                 val dx = size.width / 2
                 val dy = size.height / 2
                 s.stats.forEachIndexed { box, owner ->
-                    if (owner != 0) drawRect(markColor(owner).copy(alpha = .36f),
+                    if (owner != 0) drawRect(edgeColors[owner].copy(alpha = .36f),
                         Offset(dx * (box % 2), dy * (box / 2)),
                         androidx.compose.ui.geometry.Size(dx, dy))
                 }
@@ -412,14 +429,23 @@ private fun DotsBoard(s: ArenaState, legal: List<Int>, boardKey: String, tap: (I
                     val start = Offset(dx * col, dy * row)
                     val fullEnd = Offset(dx * (col + if (horizontal) 1 else 0), dy * (row + if (horizontal) 0 else 1))
                     if (s.cells[edge] == 0) {
-                        drawLine(Line, start, fullEnd, strokeWidth = 2.dp.toPx())
+                        drawLine(gridColor, start, fullEnd, strokeWidth = 2.dp.toPx())
                     } else {
                         val p = edgeProgress[edge].value.coerceIn(0f, 1f)
                         val end = Offset(start.x + (fullEnd.x - start.x) * p, start.y + (fullEnd.y - start.y) * p)
-                        drawLine(markColor(s.cells[edge]), start, end, strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round)
+                        drawLine(edgeColors[s.cells[edge]], start, end, strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round)
                     }
                 }
-                repeat(9) { dot -> drawCircle(White,3.dp.toPx(),Offset(dx*(dot%3),dy*(dot/3))) }
+                repeat(9) { dot -> drawCircle(dotColor,3.dp.toPx(),Offset(dx*(dot%3),dy*(dot/3))) }
+            }
+            s.stats.forEachIndexed { box, owner ->
+                if (owner != 0) {
+                    Box(Modifier.offset(step * (box % 2), step * (box / 2)).size(step),
+                        contentAlignment = Alignment.Center) {
+                        Text(if (owner == 1) "M" else "V", color = White, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.semantics { contentDescription = "Box ${box + 1}: ${if (owner == 1) "Mint" else "Violet"}" })
+                    }
+                }
             }
             repeat(12) { edge ->
                 val h = edge < 6
@@ -436,6 +462,7 @@ private fun DotsBoard(s: ArenaState, legal: List<Int>, boardKey: String, tap: (I
     CenteredText("Draw one edge per turn. Most completed boxes wins.")
 }
 
+@Composable
 private fun markColor(side: Int) = when (side) { 1 -> Mint; 2 -> Violet; else -> Bg }
 
 @Composable
@@ -470,7 +497,7 @@ private fun SeaGrid(ships: Set<Int>, shots: Set<Int>, hits: Set<Int>, selected: 
     val initialShots = remember(boardKey) { shots.toSet() }
     val initialHits = remember(boardKey) { hits.toSet() }
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Column(Modifier.widthIn(max = 270.dp).fillMaxWidth().clip(CardShape).background(Panel).padding(8.dp),
+        Column(Modifier.widthIn(max = 270.dp).fillMaxWidth().recessed(Panel, 22.dp).padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp)) {
             for (row in 0..3) Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 for (col in 0..3) {
@@ -479,8 +506,13 @@ private fun SeaGrid(ships: Set<Int>, shots: Set<Int>, hits: Set<Int>, selected: 
                     val state = when (cell) { in hits -> "Hit"; in shots -> "Miss"; in ships -> "Ship"; else -> "" }
                     val isNewHit = boardKey != null && cell in hits && cell !in initialHits
                     val isNewMiss = boardKey != null && cell in shots && cell !in hits && cell !in initialShots
-                    Box(Modifier.weight(1f).aspectRatio(1f).clip(CardShape)
-                        .background(when (cell) { in hits -> Danger; in ships -> Active; selected -> Line; else -> Bg })
+                    Box(Modifier.weight(1f).aspectRatio(1f)
+                        .then(when (cell) {
+                            in hits -> Modifier.recessed(Danger, 11.dp)
+                            in ships -> Modifier.clay(Active, 11.dp)
+                            selected -> Modifier.raised(MaterialTheme.colorScheme.primaryContainer, 11.dp)
+                            else -> Modifier.recessed(radius = 11.dp)
+                        })
                         .semantics { contentDescription = "$label $state".trim() }
                         .clickable(enabled = cell in enabled, role = Role.Button) { tap(cell) },
                         contentAlignment = Alignment.Center) {
@@ -535,7 +567,7 @@ internal fun CheckinScreen(vm: TurnixViewModel, visitKey: Int, streak: () -> Uni
         return
     }
 
-    Column(Modifier.fillMaxWidth().depthSurface(Color(0xFF302A51), 22.dp).padding(18.dp),
+    Column(Modifier.fillMaxWidth().clay(MaterialTheme.colorScheme.tertiaryContainer).padding(18.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (credited) {
             MotionIcon(
@@ -573,7 +605,7 @@ internal fun CheckinScreen(vm: TurnixViewModel, visitKey: Int, streak: () -> Uni
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             row.forEach { i ->
                 val active = i == cycle
-                Column(Modifier.weight(1f).depthSurface(if (active) Active else Panel, 16.dp).padding(6.dp),
+                Column(Modifier.weight(1f).clay(if (active) MaterialTheme.colorScheme.tertiaryContainer else Panel, 18.dp).padding(6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("Day $i", color = Muted, fontSize = 11.sp)
                     Coin(24)
@@ -613,7 +645,7 @@ internal fun StreakScreen(vm: TurnixViewModel, back: () -> Unit) {
     }
     val day = vm.today.toEpochDay()
     val streak = vm.loginStreak
-    CardBox(color = Active) {
+    CardBox(color = Active, shape = FeatureShape) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             MotionIcon(
@@ -634,7 +666,7 @@ internal fun StreakScreen(vm: TurnixViewModel, back: () -> Unit) {
     else if (vm.progressionError) Action("Retry", vm::refreshProgression, kind = ButtonKind.Secondary)
     else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         (day-6..day).forEach {
-            Column(Modifier.weight(1f).clip(CardShape).background(if (it in vm.streakDays) Active else Panel)
+            Column(Modifier.weight(1f).recessed(if (it in vm.streakDays) Active else Panel, 12.dp)
                 .padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 val date = LocalDate.ofEpochDay(it)
                 Text(date.dayOfMonth.toString(), color = Muted, fontSize = 12.sp,
@@ -652,23 +684,14 @@ internal fun MissionsScreen(vm: TurnixViewModel) {
     val board = vm.missionBoard
     vm.progressionMessage?.let { Info("Mission progress", it) }
     (board?.season ?: vm.currentSeason)?.let { SeasonBanner(it) }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        MissionScope.entries.forEach { scope ->
-            val selected = vm.missionScope == scope
-            Box(Modifier.weight(1f).clip(CardShape).background(if (selected) Active else Panel)
-                .clickable(role = Role.Tab) { vm.selectMissionScope(scope) }.heightIn(min = 48.dp),
-                contentAlignment = Alignment.Center) {
-                Text(scope.label, color = if (selected) Mint else Muted, fontWeight = FontWeight.Bold)
-            }
-        }
-    }
+    SoftSegments(MissionScope.entries, vm.missionScope, { it.label }, vm::selectMissionScope)
     if (vm.progressionBusy && board == null) SkeletonScreen("missions")
     if (vm.progressionError) Action("Retry mission progress", vm::refreshProgression, kind = ButtonKind.Secondary)
     if (board != null) {
         CenteredText("Resets ${board.window.end} at midnight IST")
         for (mission in board.missions) {
             val done = mission.claimed || mission.count >= mission.target
-            CardBox {
+            CardBox(color = if (mission.claimed) Active else Panel, padding = 14) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (done) {
                         MissionCheckAnimated(
@@ -679,7 +702,7 @@ internal fun MissionsScreen(vm: TurnixViewModel) {
                     Text(mission.name, Modifier.weight(1f), fontWeight = FontWeight.Bold)
                     Text("+${mission.xp} XP", color = Gold, fontWeight = FontWeight.Bold)
                 }
-                LinearProgressIndicator(progress = { (mission.count.toFloat() / mission.target).coerceIn(0f,1f) },
+                SoftProgress(progress = { (mission.count.toFloat() / mission.target).coerceIn(0f,1f) },
                     modifier = Modifier.fillMaxWidth())
                 Text("${mission.count.coerceAtMost(mission.target)} / ${mission.target}",
                     color = Muted, fontSize = 12.sp)
@@ -717,7 +740,7 @@ internal fun MissionReward(mission: Mission?, grant: MissionGrant?, back: () -> 
 private fun SeasonBanner(season: SeasonXp, animateMedal: Boolean = false, visitKey: Int? = null) {
     val medal = Medal.from(season.xp)
     val next = Medal.entries.getOrNull(medal.ordinal+1)
-    Column(Modifier.fillMaxWidth().depthSurface(Color(0xFF302A51), 22.dp).padding(14.dp),
+    Column(Modifier.fillMaxWidth().clay(MaterialTheme.colorScheme.primaryContainer).padding(14.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(season.id, color = Muted, fontSize = 12.sp)
         if (animateMedal) {
@@ -734,7 +757,7 @@ private fun SeasonBanner(season: SeasonXp, animateMedal: Boolean = false, visitK
         Text("${season.xp} XP", fontWeight = FontWeight.Bold)
         if (next != null) {
             val progress = ((season.xp-medal.threshold).toFloat()/(next.threshold-medal.threshold)).coerceIn(0f,1f)
-            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = Gold)
+            SoftProgress(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = Gold)
             Text("${next.threshold-season.xp} XP to ${next.title}", color = Muted, fontSize = 12.sp)
         }
     }
@@ -754,9 +777,14 @@ internal fun SeasonScreen(vm: TurnixViewModel, visitKey: Int, navigate: (Page) -
     for (medal in Medal.entries) {
         CardBox(padding = 8) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Art(medal.art, Modifier.size(30.dp))
+                val unlocked = vm.currentSeason?.takeIf { it.id == current }?.let { it.xp >= medal.threshold }
+                Art(medal.art, Modifier.size(32.dp))
                 Text(medal.title, Modifier.weight(1f), fontWeight = FontWeight.Bold)
-                Text("${medal.threshold} XP", color = Muted, fontSize = 12.sp)
+                Column(horizontalAlignment = Alignment.End) {
+                    Text("${medal.threshold} XP", color = Muted, fontSize = 12.sp)
+                    if (unlocked != null) Text(if (unlocked) "Unlocked" else "Locked",
+                        color = if (unlocked) Mint else Muted, fontSize = 11.sp)
+                }
             }
         }
     }
@@ -775,9 +803,9 @@ internal fun MedalArchive(vm: TurnixViewModel) {
     else if (past.isEmpty()) CenteredText("Completed seasons you earned XP in will appear here.")
     else past.forEach { season ->
         val medal = Medal.entries.firstOrNull { it.title == season.archivedMedal } ?: Medal.from(season.xp)
-        CardBox {
+        CardBox(color = MaterialTheme.colorScheme.tertiaryContainer, shape = FeatureShape) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Art(medal.art, Modifier.size(48.dp))
+                Art(medal.art, Modifier.size(48.dp), "${medal.title} medal")
                 Column {
                     Text("${season.id} · ${medal.title}", fontWeight = FontWeight.Bold)
                     Text("${season.xp} XP", color = Muted)

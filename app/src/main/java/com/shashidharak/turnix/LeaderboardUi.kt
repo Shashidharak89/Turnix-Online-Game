@@ -1,5 +1,7 @@
 package com.shashidharak.turnix
 
+import com.shashidharak.turnix.ui.designsystem.*
+
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
@@ -112,48 +114,42 @@ internal fun LeaderboardScreen(uid: String, now: () -> Long, cache: MutableMap<S
         }
     }
 
-    val colors = if (androidx.compose.foundation.isSystemInDarkTheme()) darkColorScheme(
-        background = Bg, surface = Panel, primary = Violet, onSurface = White, onBackground = White,
-    ) else lightColorScheme(primary = Color(0xFF6341AE))
-    MaterialTheme(colorScheme = colors) {
-        Surface(Modifier.fillMaxSize(), color = colors.background) {
-            Column {
-                PrimaryTabRow(selectedTabIndex = period.ordinal) {
-                    RankPeriod.entries.forEach { item ->
-                        Tab(selected = period == item, onClick = {
-                            period = item
-                            load(false)
-                        }, text = { Text(item.label, maxLines = 1) })
-                    }
+    val colors = MaterialTheme.colorScheme
+    Surface(Modifier.fillMaxSize(), color = colors.background) {
+        Column {
+            Box(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+                SoftSegments(RankPeriod.entries, period, { it.label }) {
+                    period = it
+                    load(false)
                 }
-                PullToRefreshBox(isRefreshing = loading && page != null && !append,
-                    onRefresh = { load(false) }, modifier = Modifier.fillMaxSize()) {
-                    Crossfade(targetState = key, animationSpec = tween(if (LocalMotionEnabled.current) 140 else 0),
-                        label = "ranking period") { shown ->
-                        val data = if (shown == key) page else cache[shown]
-                        LazyColumn(contentPadding = PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            if (data == null && loading) item { SkeletonScreen("leaderboard") }
-                            if (error) item {
-                                Text(errorMessage)
-                                TextButton(onClick = { load(false) }) { Text("Retry") }
+            }
+            PullToRefreshBox(isRefreshing = loading && page != null && !append,
+                onRefresh = { load(false) }, modifier = Modifier.fillMaxSize()) {
+                Crossfade(targetState = key, animationSpec = tween(if (LocalMotionEnabled.current) 140 else 0),
+                    label = "ranking period") { shown ->
+                    val data = if (shown == key) page else cache[shown]
+                    LazyColumn(contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (data == null && loading) item { SkeletonScreen("leaderboard") }
+                        if (error) item {
+                            Text(errorMessage)
+                            TextButton(onClick = { load(false) }) { Text("Retry") }
+                        }
+                        if (data != null) {
+                            if (data.rows.isEmpty()) item { SoftEmpty("No ranked players yet", "Verified wins will appear here.") }
+                            else item { LeaderboardPodium(data.rows.take(3)) }
+                            item {
+                                val own = data.mine
+                                if (own != null) RankingRow(data.rank, own, true)
+                                else Text(if (error) "Your rank could not be loaded." else "Win an online match to enter the rankings.")
                             }
-                            if (data != null) {
-                                if (data.rows.isEmpty()) item { Text("No verified wins in this period yet.") }
-                                else item { LeaderboardPodium(data.rows.take(3)) }
-                                item {
-                                    val own = data.mine
-                                    if (own != null) RankingRow(data.rank, own, true)
-                                    else Text(if (error) "Your rank is unavailable offline." else "Win an online match to enter the rankings.")
-                                }
-                                itemsIndexed(data.rows, key = { _, player -> player.uid }) { index, player ->
-                                    RankingRow((index + 1).toLong(), player, player.uid == uid)
-                                }
-                                if (data.more) item {
-                                    OutlinedButton(onClick = { load(true) }, enabled = !loading,
-                                        modifier = Modifier.fillMaxWidth()) {
-                                        Text(if (loading && append) "Loading…" else "Load 20 more")
-                                    }
+                            itemsIndexed(data.rows, key = { _, player -> player.uid }) { index, player ->
+                                RankingRow((index + 1).toLong(), player, player.uid == uid)
+                            }
+                            if (data.more) item {
+                                OutlinedButton(onClick = { load(true) }, enabled = !loading,
+                                    modifier = Modifier.fillMaxWidth()) {
+                                    Text(if (loading && append) "Loading…" else "Load 20 more")
                                 }
                             }
                         }
@@ -175,10 +171,10 @@ private fun LeaderboardPodium(players: List<RankedPlayer>) {
                 if (player != null) {
                     AccountAvatar(Profile(name = player.name, photoUrl = player.photo), 44)
                     Text(player.name, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                    Text("${player.wins} wins", style = MaterialTheme.typography.labelMedium)
+                    Text("${player.wins} wins", style = MaterialTheme.typography.labelMedium, color = Muted)
                     Spacer(Modifier.height(6.dp))
                     Box(Modifier.fillMaxWidth().height(listOf(100, 76, 59)[index].dp)
-                        .depthSurface(medals[index], 16.dp), contentAlignment = Alignment.Center) {
+                        .clay(medals[index], 24.dp), contentAlignment = Alignment.Center) {
                         Text("#${index + 1}", color = Color(0xFF251B31), fontWeight = FontWeight.ExtraBold,
                             style = MaterialTheme.typography.headlineSmall)
                     }
@@ -191,7 +187,8 @@ private fun LeaderboardPodium(players: List<RankedPlayer>) {
 @Composable
 private fun RankingRow(rank: Long?, player: RankedPlayer, own: Boolean) {
     val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().depthSurface(if (own) colors.primaryContainer else colors.surface)
+    Row(Modifier.fillMaxWidth().then(if (own) Modifier.raised(colors.primaryContainer)
+        else Modifier.recessed(colors.surface))
         .padding(12.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(rank?.let { "#$it" } ?: "—", fontWeight = FontWeight.Bold)

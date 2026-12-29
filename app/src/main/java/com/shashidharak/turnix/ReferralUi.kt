@@ -1,17 +1,17 @@
 package com.shashidharak.turnix
 
+import com.shashidharak.turnix.ui.designsystem.*
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.core.net.toUri
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -64,12 +64,12 @@ internal fun ReferralOnboarding(busy: Boolean, error: String?, submit: (String) 
     val context = LocalContext.current
     var code by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { installReferral(context)?.let { if (code.isBlank()) code = it } }
-    AlertDialog(onDismissRequest = { if (!busy) skip() },
+    SoftDialog(onDismissRequest = { if (!busy) skip() },
         title = { Text("Have an invite code?") },
         text = {
             Column {
                 Text("Enter the code from the person who invited you.")
-                OutlinedTextField(code, { code = it.trim().uppercase().take(12) },
+                SoftField(code, { code = it.trim().uppercase().take(12) },
                     label = { Text("Referral code") }, singleLine = true, enabled = !busy)
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
@@ -117,79 +117,78 @@ internal fun ReferralScreen(cache: ReferralCache, uid: String) {
         }
         finally { busy = false }
     }
-    val colors = if (isSystemInDarkTheme()) darkColorScheme(surface = Panel, onSurface = White,
-        primary = Violet, surfaceVariant = Tile) else lightColorScheme(primary = Color(0xFF6546A7))
-    MaterialTheme(colorScheme = colors) {
-        Surface(shape = FeatureShape) {
-            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                val stats = cache.summary
-                if (busy && stats == null) SkeletonScreen("referrals")
-                if (error) {
-                    Text(errorMessage)
-                    TextButton({ more = false; request++ }) { Text("Retry") }
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        val stats = cache.summary
+        if (busy && stats == null) SkeletonScreen("referrals")
+        if (error) {
+            Text(errorMessage)
+            TextButton({ more = false; request++ }) { Text("Retry") }
+        }
+        if (cache.code.isNotBlank()) {
+            val link = Uri.Builder().scheme("https").authority("play.google.com")
+                .path("/store/apps/details").appendQueryParameter("id", context.packageName)
+                .appendQueryParameter("referrer", "referral=${cache.code}").build().toString()
+            Column(Modifier.fillMaxWidth().clay(colors.tertiaryContainer).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Art(R.drawable.turnix_referral_gift, Modifier.size(64.dp))
+                Text("Invite friends", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text("Potential reward: ${stats?.get("amount") ?: 50} coins per approved referral.")
+                Text("Rewards require review and credit approval.")
+            }
+            Column(Modifier.fillMaxWidth().recessed().padding(13.dp)) {
+                Text("Your code", style = MaterialTheme.typography.labelLarge, color = Muted)
+                Text(cache.code, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            }
+            fun copy(label: String, value: String) {
+                context.getSystemService(ClipboardManager::class.java)
+                    .setPrimaryClip(ClipData.newPlainText(label, value))
+                copied = "$label copied"
+            }
+            fun share(whatsapp: Boolean) {
+                val intent = Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT, "Join me on Turnix. My referral code is ${cache.code}. $link")
+                if (whatsapp) intent.setPackage("com.whatsapp")
+                try { context.startActivity(if (whatsapp) intent else Intent.createChooser(intent, "Share Turnix")) }
+                catch (_: android.content.ActivityNotFoundException) {
+                    context.startActivity(Intent.createChooser(intent.setPackage(null), "Share Turnix"))
                 }
-                if (cache.code.isNotBlank()) {
-                    val link = Uri.Builder().scheme("https").authority("play.google.com")
-                        .path("/store/apps/details").appendQueryParameter("id", context.packageName)
-                        .appendQueryParameter("referrer", "referral=${cache.code}").build().toString()
-                    Column(Modifier.fillMaxWidth().depthSurface(colors.surfaceVariant, 22.dp).padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Art(R.drawable.turnix_referral_gift, Modifier.size(64.dp))
-                        Text("Invite friends", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                        Text("Potential reward: ${stats?.get("amount") ?: 50} coins per approved referral.")
-                        Text("Rewards require review and credit approval.")
-                    }
-                    Text("Your code", style = MaterialTheme.typography.labelLarge)
-                    Text(cache.code, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    fun copy(label: String, value: String) {
-                        context.getSystemService(ClipboardManager::class.java)
-                            .setPrimaryClip(ClipData.newPlainText(label, value))
-                        copied = "$label copied"
-                    }
-                    fun share(whatsapp: Boolean) {
-                        val intent = Intent(Intent.ACTION_SEND).setType("text/plain")
-                            .putExtra(Intent.EXTRA_TEXT, "Join me on Turnix. My referral code is ${cache.code}. $link")
-                        if (whatsapp) intent.setPackage("com.whatsapp")
-                        try { context.startActivity(if (whatsapp) intent else Intent.createChooser(intent, "Share Turnix")) }
-                        catch (_: android.content.ActivityNotFoundException) {
-                            context.startActivity(Intent.createChooser(intent.setPackage(null), "Share Turnix"))
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton({ copy("Code", cache.code) }) { Text("Copy code") }
-                        OutlinedButton({ copy("Link", link) }) { Text("Copy link") }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Button({ share(false) }) { Text("Share") }
-                        OutlinedButton({ share(true) }) { Text("WhatsApp") }
-                    }
-                    if (copied.isNotEmpty()) Text(copied)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SoftButton("Copy code", { copy("Code", cache.code) }, Modifier.weight(1f))
+                SoftButton("Copy link", { copy("Link", link) }, Modifier.weight(1f), color = Panel, foreground = White)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SoftButton("Share", { share(false) }, Modifier.weight(1f))
+                SoftButton("WhatsApp", { share(true) }, Modifier.weight(1f), color = Panel, foreground = White)
+            }
+            if (copied.isNotEmpty()) Text(copied)
+        }
+        if (stats != null) {
+            CardBox(color = colors.secondaryContainer) {
+                Text("${stats["coins"]} referral coins credited", fontWeight = FontWeight.Bold)
+                Text("${stats["total"]} invited · ${stats["qualified"]} qualified · ${stats["pending"]} pending", color = Muted)
+            }
+            Text("Referral history", style = MaterialTheme.typography.titleLarge)
+            if (cache.rows.isEmpty()) Text("No invitations accepted yet.")
+            cache.rows.forEach { row -> key(row["id"]) {
+                val status = (row["status"] as? String).orEmpty().replace('_', ' ')
+                    .replaceFirstChar { it.titlecase() }
+                val progress = ((row["progress"] as? Number)?.toInt() ?: 0).coerceIn(0, 3)
+                Column(Modifier.fillMaxWidth().depthSurface(colors.surfaceVariant).padding(12.dp)) {
+                    val joined = (row["joinedAt"] as? Number)?.toLong() ?: 0
+                    val date = java.text.DateFormat.getDateInstance().format(java.util.Date(joined))
+                    Text("$status · $date", fontWeight = FontWeight.Bold)
+                    Text("$progress / 3 qualifying opponents")
+                    SoftProgress(progress = { progress / 3f }, Modifier.fillMaxWidth())
                 }
-                if (stats != null) {
-                    Text("${stats["total"]} invited · ${stats["qualified"]} qualified · ${stats["pending"]} pending")
-                    Text("${stats["coins"]} referral coins credited", fontWeight = FontWeight.Bold)
-                    Text("Referral history", style = MaterialTheme.typography.titleLarge)
-                    if (cache.rows.isEmpty()) Text("No invitations accepted yet.")
-                    cache.rows.forEach { row -> key(row["id"]) {
-                        val status = (row["status"] as? String).orEmpty().replace('_', ' ')
-                            .replaceFirstChar { it.titlecase() }
-                        val progress = ((row["progress"] as? Number)?.toInt() ?: 0).coerceIn(0, 3)
-                        Column(Modifier.fillMaxWidth().depthSurface(colors.surfaceVariant).padding(12.dp)) {
-                            val joined = (row["joinedAt"] as? Number)?.toLong() ?: 0
-                            val date = java.text.DateFormat.getDateInstance().format(java.util.Date(joined))
-                            Text("$status · $date", fontWeight = FontWeight.Bold)
-                            Text("$progress / 3 qualifying opponents")
-                            LinearProgressIndicator(progress = { progress / 3f }, Modifier.fillMaxWidth())
-                        }
-                    } }
-                    if (cache.next != null) OutlinedButton({ more = true; request++ }, enabled = !busy) {
-                        Text(if (busy) "Loading…" else "Load more")
-                    }
-                }
-                Text("How it works", style = MaterialTheme.typography.titleMedium)
-                Text("Share your code. Your friend enters it when joining, then completes three verified online battles against three different opponents other than you.")
+            } }
+            if (cache.next != null) OutlinedButton({ more = true; request++ }, enabled = !busy) {
+                Text(if (busy) "Loading…" else "Load more")
             }
         }
+        Text("How it works", style = MaterialTheme.typography.titleMedium)
+        Text("Share your code. Your friend enters it when joining, then completes three verified online battles against three different opponents other than you.")
     }
 }
 

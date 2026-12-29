@@ -21,3 +21,7 @@ firebase/functions/.env*
 !firebase/functions/.env.example
 *-debug.log
 .kotlin/
+
+# Local device screenshots and frame traces may contain account information.
+/design-review/screenshots/
+/design-review/traces/

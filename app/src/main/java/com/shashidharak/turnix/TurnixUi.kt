@@ -1,5 +1,6 @@
 package com.shashidharak.turnix
 
+import com.shashidharak.turnix.ui.designsystem.*
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,6 +22,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.platform.LocalView
+import androidx.core.content.edit
+import androidx.core.view.WindowCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -50,7 +55,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -79,24 +85,43 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 
-internal val Bg = Color(0xFF131124)
-internal val Panel = Color(0xFF211C38)
-internal val Tile = Color(0xFF2A2443)
-internal val Line = Color(0xFF443A62)
-internal val Mint = Color(0xFF80E7CE)
-internal val Violet = Color(0xFFB69AFF)
-internal val Gold = Color(0xFFFFD66B)
-internal val White = Color(0xFFF4F6FF)
-internal val Muted = Color(0xFFA2A9C2)
-internal val Active = Color(0xFF263B3E)
-internal val Danger = Color(0xFF493040)
-internal val Pink = Color(0xFFFCA5A5)
-internal val CardShape = RoundedCornerShape(16.dp)
-internal val FeatureShape = RoundedCornerShape(22.dp)
-internal val BannerBrush = Brush.linearGradient(listOf(Color(0xFF343063), Color(0xFF202A3D)))
+internal val Bg: Color @Composable get() = MaterialTheme.colorScheme.background
+internal val Panel: Color @Composable get() = MaterialTheme.colorScheme.surface
+internal val Tile: Color @Composable get() = MaterialTheme.colorScheme.surfaceVariant
+internal val Line: Color @Composable get() = MaterialTheme.colorScheme.outline
+internal val Mint: Color @Composable get() = MaterialTheme.colorScheme.secondary
+internal val Violet: Color @Composable get() = MaterialTheme.colorScheme.primary
+internal val Gold: Color @Composable get() = MaterialTheme.colorScheme.tertiary
+internal val White: Color @Composable get() = MaterialTheme.colorScheme.onSurface
+internal val Muted: Color @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
+internal val Active: Color @Composable get() = MaterialTheme.colorScheme.secondaryContainer
+internal val Danger: Color @Composable get() = MaterialTheme.colorScheme.errorContainer
+internal val Pink: Color @Composable get() = MaterialTheme.colorScheme.error
+internal val CardShape = RoundedCornerShape(20.dp)
+internal val FeatureShape = RoundedCornerShape(26.dp)
 
 @Composable
 fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend () -> Unit) {
+    val context = LocalContext.current
+    val appearancePrefs = remember(context) { context.getSharedPreferences("turnix_appearance", android.content.Context.MODE_PRIVATE) }
+    var appearance by remember(appearancePrefs) {
+        val saved = appearancePrefs.getString("theme", null)
+        mutableStateOf(TurnixAppearance.entries.firstOrNull { it.name == saved } ?: TurnixAppearance.System)
+    }
+    val useDarkTheme = when (appearance) {
+        TurnixAppearance.System -> isSystemInDarkTheme()
+        TurnixAppearance.Light -> false
+        TurnixAppearance.Dark -> true
+    }
+    val view = LocalView.current
+    if (!view.isInEditMode && context is android.app.Activity) {
+        SideEffect {
+            WindowCompat.getInsetsController(context.window, view).apply {
+                isAppearanceLightStatusBars = !useDarkTheme
+                isAppearanceLightNavigationBars = !useDarkTheme
+            }
+        }
+    }
     val scope = rememberCoroutineScope()
     val sidebar = rememberSaveable(saver = SidebarController.Saver) { SidebarController() }
     var confirmLeave by rememberSaveable { mutableStateOf(false) }
@@ -156,11 +181,7 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
         LocalAppResumed provides appResumed,
         LocalMotionSession provides vm.motionSession
     ) {
-    MaterialTheme(colorScheme = darkColorScheme(
-        primary = Mint, onPrimary = Bg, secondary = Violet, background = Bg,
-        surface = Panel, onSurface = White, onBackground = White, outline = Line,
-        surfaceVariant = Tile, onSurfaceVariant = Muted
-    )) {
+    TurnixTheme(useDarkTheme) {
         Box(Modifier.fillMaxSize()) {
             Scaffold(
                 containerColor = Bg,
@@ -182,7 +203,16 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
                 }
             ) { padding ->
                 val scroll = key(page) { rememberScrollState() }
-                Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+                val enter = remember(page) { Animatable(1f) }
+                var enterPlayed by remember(page) { mutableStateOf(false) }
+                LaunchedEffect(page, motionEnabled, appResumed) {
+                    if (!enterPlayed && page != Page.Loading && motionEnabled && appResumed) {
+                        enterPlayed = true
+                        enter.snapTo(.94f)
+                        enter.animateTo(1f, tween(125))
+                    } else enter.snapTo(1f)
+                }
+                Box(Modifier.fillMaxSize().padding(padding).graphicsLayer { alpha = enter.value }, contentAlignment = Alignment.TopCenter) {
                     if (page == Page.Leaderboard) {
                         vm.uid?.let { LeaderboardScreen(it, vm::estimatedServerTime, rankingsCache) }
                     } else Column(
@@ -223,7 +253,10 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
                                 }
                             }
                             Page.Loading -> {
-                                Brand(100, logoMode = PlaybackMode.ON_EVENT, isColdLaunch = true)
+                                Spacer(Modifier.height(36.dp))
+                                CardBox(shape = FeatureShape, padding = 24) {
+                                    Brand(100, logoMode = PlaybackMode.ON_EVENT, isColdLaunch = true)
+                                }
                                 when (vm.startupState) {
                                     AccountStartupState.ResolvingAuthentication -> Loading("Checking your sign-in…")
                                     AccountStartupState.SignedOut -> Loading("Opening sign-in…")
@@ -258,9 +291,12 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
                             Page.Coins -> Wallet(vm.profile.coins, vm.profileCached, vm.busy, pageVisit,
                                 { vm.findMatch(GameKind.TicTacToe) }, { navigate(Page.History) }, { navigate(Page.Checkin) })
                             Page.History -> History(vm)
-                            Page.Profile -> ProfileScreen(vm.profile, vm.loginStreak, ::navigate)
+                            Page.Profile -> ProfileScreen(vm.profile, vm.loginStreak, vm.currentSeason, ::navigate)
                             Page.Settings -> Settings(vm.haptics, vm::setVibration, vm.animationsEnabled, vm::setAnimations,
-                                vm.notificationPushEnabled, vm::setPushNotifications, ::navigate) {
+                                vm.notificationPushEnabled, vm::setPushNotifications, appearance, { selected ->
+                                    appearance = selected
+                                    appearancePrefs.edit { putString("theme", selected.name) }
+                                }, ::navigate) {
                                 scope.launch { signOut() }
                             }
                             Page.Privacy -> Privacy()
@@ -298,7 +334,7 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
             ReferralOnboarding(vm.referralBusy, vm.referralMessage, vm::applyReferral, vm::dismissReferralOnboarding)
         }
         if (confirmLeave && activeBattle) {
-            AlertDialog(
+            SoftDialog(
                 onDismissRequest = { confirmLeave = false },
                 title = { Text("Leave battle?") },
                 text = { Text("The match will end without a coin reward for either player.") },
@@ -350,9 +386,9 @@ private fun Header(page: Page, battle: Battle?, game: GameKind, profile: Profile
     ) {
         if (page == Page.Home) Art(R.drawable.turnix_logo, Modifier.size(42.dp))
         else IconButton(onClick = back, modifier = Modifier.size(48.dp)) {
-            Box(Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(Panel),
+            Box(Modifier.size(38.dp).raised(radius = 12.dp),
                 contentAlignment = Alignment.Center) {
-                Art(R.drawable.turnix_back, Modifier.size(23.dp), "Back")
+                Art(R.drawable.turnix_back, Modifier.size(23.dp), "Back", tint = White)
             }
         }
         Text(title, Modifier.weight(1f), fontSize = (if (page == Page.Home) 25 else 21).sp,
@@ -368,7 +404,11 @@ private fun Header(page: Page, battle: Battle?, game: GameKind, profile: Profile
                 }
             }
             Box {
-                IconButton(onClick = notifications, modifier = Modifier.size(45.dp)) { Text("🔔", fontSize = 20.sp) }
+                IconButton(onClick = notifications, modifier = Modifier.size(48.dp)) {
+                    Box(Modifier.size(38.dp).raised(radius = 12.dp), contentAlignment = Alignment.Center) {
+                        Art(R.drawable.turnix_bell, Modifier.size(22.dp), "Notifications", tint = Violet)
+                    }
+                }
                 if (unread > 0) Surface(color = Pink, shape = CircleShape,
                     modifier = Modifier.align(Alignment.TopEnd).size(18.dp), contentColor = Bg) {
                     Box(contentAlignment = Alignment.Center) { Text(if (unread > 99) "99+" else unread.toString(), fontSize = 9.sp, fontWeight = FontWeight.Bold) }
@@ -383,18 +423,16 @@ private fun Header(page: Page, battle: Battle?, game: GameKind, profile: Profile
 
 @Composable
 private fun BottomTabs(page: Page, enabled: Boolean, onSelect: (Page) -> Unit) {
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val barBg = if (isDark) Color(0xFF181C2D) else Color(0xFFF3F0FA)
-    val dividerColor = if (isDark) Line else Color(0xFFDDD6EC)
-    val activeBg = if (isDark) Active else Color(0xFFE1D9F5)
-    val activeFg = if (isDark) Mint else Color(0xFF5E3FD1)
-    val inactiveFg = if (isDark) Muted else Color(0xFF5E5578)
-    val coinColor = if (isDark) Gold else Color(0xFF8A5A00)
+    val colors = MaterialTheme.colorScheme
+    val activeBg = colors.primaryContainer
+    val activeFg = colors.onPrimaryContainer
+    val inactiveFg = colors.onSurfaceVariant
+    val coinColor = colors.tertiary
 
-    Column(Modifier.fillMaxWidth().background(barBg).navigationBarsPadding()) {
-        HorizontalDivider(color = dividerColor)
-        Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth().background(Bg).navigationBarsPadding()) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp).fillMaxWidth()
+            .raised(radius = 22.dp).padding(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             BottomTabItem(
                 label = "Play",
                 selected = page == Page.Home,
@@ -437,8 +475,7 @@ private fun RowScope.BottomTabItem(
     icon: @Composable (Color) -> Unit,
 ) {
     Column(
-        Modifier.weight(1f).clip(CardShape)
-            .background(if (selected) activeBg else Color.Transparent)
+        Modifier.weight(1f).then(if (selected) Modifier.recessed(activeBg, 15.dp) else Modifier.clip(CardShape))
             .selectable(selected, enabled = enabled, role = Role.Tab, onClick = onClick)
             .heightIn(min = 53.dp).padding(vertical = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -451,68 +488,90 @@ private fun RowScope.BottomTabItem(
 
 @Composable
 private fun Login(busy: Boolean, visitKey: Int, signIn: () -> Unit) {
-    Spacer(Modifier.height(66.dp))
-    Brand(124, logoMode = PlaybackMode.ONCE_PER_VISIT, visitKey = visitKey, logoDurationMs = 750)
-    Spacer(Modifier.height(25.dp))
-    CenteredTitle("Your next rival awaits.")
-    CenteredText("Play, compete and progress.")
-    Spacer(Modifier.height(78.dp))
-    Button(onClick = signIn, enabled = !busy,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp), shape = CardShape,
-        colors = ButtonDefaults.buttonColors(containerColor = White, contentColor = Bg)) {
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Text("G", Modifier.align(Alignment.CenterStart), color = Color(0xFF4285F4),
-                fontWeight = FontWeight.Bold, fontSize = 23.sp)
-            Text(if (busy) "Signing in…" else "Continue with Google",
-                Modifier.padding(horizontal = 26.dp), fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-        }
+    Spacer(Modifier.height(20.dp))
+    Brand(108, logoMode = PlaybackMode.ONCE_PER_VISIT, visitKey = visitKey, logoDurationMs = 750)
+    CardBox(shape = FeatureShape, padding = 22) {
+        CenteredTitle("Your next rival awaits")
+        CenteredText("Sign in to play online and save your progress.")
+        Spacer(Modifier.height(12.dp))
+        SoftButton(if (busy) "Signing in…" else "Continue with Google", signIn,
+            Modifier.fillMaxWidth(), !busy, color = Panel, foreground = White,
+            icon = { Text("G", color = Violet, fontSize = 20.sp, fontWeight = FontWeight.Black) })
     }
-    CenteredText("Sign in to save your progress.")
 }
 
 @Composable
 private fun Home(vm: TurnixViewModel, navigate: (Page) -> Unit) {
-    Text("Ready to play?", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().clay(colors.primaryContainer).padding(18.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.brand_slogan), color = colors.onPrimaryContainer,
+                fontSize = 27.sp, lineHeight = 31.sp, fontWeight = FontWeight.Black)
+            Text("Six games · Online and practice", color = colors.onPrimaryContainer,
+                style = MaterialTheme.typography.bodyMedium)
+        }
+        Art(GameKind.TicTacToe.art, Modifier.size(94.dp, 62.dp))
+    }
+    Text("Daily goals", style = MaterialTheme.typography.titleLarge)
     val shortcuts = listOf(
         Triple("Check-in", if (vm.checkin.day == vm.today.toEpochDay()) "Checked in" else "Today’s reward", Page.Checkin),
         Triple("Missions", "Earn XP", Page.Missions),
-        Triple("Season rank", vm.currentSeason?.let { Medal.from(it.xp).title } ?: TurnixCalendar.season(vm.today), Page.Season)
+        Triple("Season", vm.currentSeason?.let { Medal.from(it.xp).title } ?: TurnixCalendar.season(vm.today), Page.Season)
     )
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        shortcuts.forEach { (label, detail, page) ->
-            Column(Modifier.weight(1f).depthSurface(radius = 16.dp)
-                .clickable(role = Role.Button) { navigate(page) }.padding(9.dp),
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        shortcuts.forEach { (label, detail, target) ->
+            val (art, face) = when (target) {
+                Page.Checkin -> R.drawable.turnix_coin to colors.tertiaryContainer
+                Page.Missions -> R.drawable.turnix_history_tab to colors.secondaryContainer
+                else -> R.drawable.turnix_medal_gold to colors.primaryContainer
+            }
+            Column(Modifier.weight(1f).fillMaxHeight().clay(face, 24.dp)
+                .clickable(role = Role.Button) { navigate(target) }.padding(9.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
-                Art(when (page) {
-                    Page.Checkin -> R.drawable.turnix_coin
-                    Page.Missions -> R.drawable.turnix_history_tab
-                    else -> R.drawable.turnix_medal_gold
-                }, Modifier.size(31.dp))
-                Text(label, fontWeight = FontWeight.Bold, fontSize = 12.sp, textAlign = TextAlign.Center)
-                Text(detail, color = Muted, fontSize = 10.sp, textAlign = TextAlign.Center)
+                Art(art, Modifier.size(28.dp), tint = if (target == Page.Missions) Mint else null)
+                Text(label, fontWeight = FontWeight.Bold, fontSize = 13.sp, textAlign = TextAlign.Center)
+                Text(detail, color = Muted, fontSize = 11.sp, textAlign = TextAlign.Center)
             }
         }
     }
-    MenuRow("Refer & Earn", enabled = !vm.busy) { navigate(Page.Referrals) }
-    MenuRow("Leaderboard", enabled = !vm.busy) { navigate(Page.Leaderboard) }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(Page.Friends to "Friends", Page.PrivateRoom to "Private room", Page.Challenges to "Challenges")
-            .forEach { (target,label) -> OutlinedButton(onClick = { navigate(target) }, modifier = Modifier.weight(1f)) { Text(label, fontSize = 11.sp) } }
-    }
-    MenuRow("Notification centre${if (vm.notificationUnread > 0) " · ${vm.notificationUnread} unread" else ""}") { navigate(Page.Notifications) }
-    Text("All games", fontSize = 21.sp, fontWeight = FontWeight.Bold)
+    Text("Game library", style = MaterialTheme.typography.titleLarge)
     GameKind.entries.chunked(2).forEach { pair ->
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             pair.forEach { game ->
-                Column(Modifier.weight(1f).depthSurface(radius = 16.dp)
-                    .clickable(enabled = !vm.busy, role = Role.Button) { vm.selectGame(game) }.padding(9.dp)) {
-                    Art(game.art, Modifier.fillMaxWidth().aspectRatio(136f / 51f), contentScale = ContentScale.FillBounds)
-                    Spacer(Modifier.height(5.dp))
-                    Text(game.title, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    Text(if (game.online) "Online / Computer" else "Computer", color = Mint, fontSize = 11.sp)
-                }
+                GameCard(game, !vm.busy, Modifier.weight(1f).fillMaxHeight()) { vm.selectGame(game) }
             }
         }
+    }
+    Text("Play together", style = MaterialTheme.typography.titleLarge)
+    CardBox(padding = 8) {
+        MenuRow("Friends") { navigate(Page.Friends) }
+        MenuRow("Private room") { navigate(Page.PrivateRoom) }
+        MenuRow("Challenges") { navigate(Page.Challenges) }
+    }
+    Text("Community", style = MaterialTheme.typography.titleLarge)
+    MenuRow("Leaderboard", enabled = !vm.busy) { navigate(Page.Leaderboard) }
+    MenuRow("Refer & Earn", enabled = !vm.busy) { navigate(Page.Referrals) }
+    MenuRow("Notifications${if (vm.notificationUnread > 0) " · ${vm.notificationUnread} unread" else ""}") { navigate(Page.Notifications) }
+}
+
+@Composable
+private fun GameCard(game: GameKind, enabled: Boolean, modifier: Modifier, select: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val accent = when (game) {
+        GameKind.TicTacToe -> colors.primary
+        GameKind.ConnectFour -> colors.tertiary
+        GameKind.HeroDuel -> colors.error
+        GameKind.NumberDuel -> colors.secondary
+        GameKind.Dots -> if (colors.isDark) Color(0xFFB0BFFF) else Color(0xFF4459A0)
+        GameKind.Battleship -> if (colors.isDark) Color(0xFF84CDEC) else Color(0xFF1B6480)
+    }
+    Column(modifier.clay(lerp(Tile, accent, .13f)).clickable(enabled = enabled, role = Role.Button, onClick = select)
+        .padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Art(game.art, Modifier.fillMaxWidth().aspectRatio(2.35f), contentScale = ContentScale.Fit)
+        Text(game.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, lineHeight = 19.sp)
+        Text(if (game.online) "Online · Computer" else "Computer", color = accent, fontSize = 11.sp)
     }
 }
 
@@ -539,7 +598,7 @@ private fun GameSelection(game: GameKind, busy: Boolean, online: () -> Unit, pra
 @Composable
 private fun Mode(mark: String, title: String, detail: String, accent: Color,
                  enabled: Boolean, action: () -> Unit) {
-    Surface(onClick = action, enabled = enabled, color = Panel, shape = CardShape,
+    Surface(onClick = action, enabled = enabled, color = Color.Transparent, shape = CardShape,
         border = androidx.compose.foundation.BorderStroke(1.dp, if (mark == "X") Mint.copy(alpha = .58f) else Line),
         modifier = Modifier.fillMaxWidth().depthSurface(radius = 16.dp)) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
@@ -573,10 +632,13 @@ internal fun secondsUntil(deadline: Long?, clock: () -> Long): Long {
 @Composable
 private fun Queue(vm: TurnixViewModel) {
     val seconds = secondsUntil(vm.waitingUntil, vm::estimatedServerTime)
-    Spacer(Modifier.height(31.dp))
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(228.dp), contentAlignment = Alignment.Center) {
-            Art(R.drawable.turnix_search_disc, Modifier.size(222.dp))
+    Row(Modifier.fillMaxWidth().raised().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        PlayerTile("X", "You", true, Modifier.weight(1f))
+        PlayerTile("O", "Searching", false, Modifier.weight(1f))
+    }
+    Box(Modifier.fillMaxWidth().recessed(radius = 22.dp).padding(10.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(158.dp), contentAlignment = Alignment.Center) {
+            Art(R.drawable.turnix_search_disc, Modifier.size(152.dp))
             if (seconds > 0 && LocalMotionEnabled.current && LocalAppResumed.current) {
                 val transition = rememberInfiniteTransition(label = "Queue")
                 val angle by transition.animateFloat(0f, 360f,
@@ -599,7 +661,6 @@ private fun Queue(vm: TurnixViewModel) {
             Text(clockLabel(seconds), color = Mint, fontWeight = FontWeight.Bold, fontSize = 20.sp)
         }
     }
-    Spacer(Modifier.height(42.dp))
     if (seconds == 0L) Action("Search again", { vm.findMatch() }, !vm.busy)
     Action("Cancel search", vm::cancelSearch, !vm.busy, ButtonKind.Secondary)
 }
@@ -715,7 +776,12 @@ internal fun TurnBanner(title: String, time: String?) {
 internal fun Result(title: String, board: List<String>, line: List<Int>, reward: Boolean,
                    playEnabled: Boolean, play: () -> Unit, home: () -> Unit, notice: String? = null,
                    eventKey: String? = null, rewardKey: String? = null) {
-    Column(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalAlignment = Alignment.CenterHorizontally,
+    val resultColor = when (title) {
+        "Victory!" -> MaterialTheme.colorScheme.tertiaryContainer
+        "Draw" -> Tile
+        else -> Danger
+    }
+    Column(Modifier.fillMaxWidth().clay(resultColor).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(7.dp)) {
         StatusBadge(reward || title == "Victory!", 92,
             mode = if (eventKey != null) PlaybackMode.ON_EVENT else PlaybackMode.STATIC,
@@ -740,7 +806,7 @@ internal fun Result(title: String, board: List<String>, line: List<Int>, reward:
 
 @Composable
 private fun Wallet(coins: Long?, cached: Boolean, busy: Boolean, visitKey: Int, find: () -> Unit, history: () -> Unit, checkin: () -> Unit) {
-    Column(Modifier.fillMaxWidth().depthSurface(Color(0xFF302A51), 22.dp)
+    Column(Modifier.fillMaxWidth().clay(MaterialTheme.colorScheme.tertiaryContainer)
         .padding(vertical = 19.dp, horizontal = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         MotionIcon(TurnixIcon.Coin, Modifier.size(66.dp), mode = PlaybackMode.ONCE_PER_VISIT, visitKey = visitKey)
@@ -748,6 +814,7 @@ private fun Wallet(coins: Long?, cached: Boolean, busy: Boolean, visitKey: Int, 
         Text(coins?.toString() ?: "—", color = Gold, fontSize = 48.sp, fontWeight = FontWeight.Black)
         Text("Virtual coins", color = Muted, fontSize = 12.sp)
     }
+    Action("View transactions", history, !busy)
     Text("Earn coins", fontSize = 21.sp, fontWeight = FontWeight.Bold)
     CardBox {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -761,7 +828,6 @@ private fun Wallet(coins: Long?, cached: Boolean, busy: Boolean, visitKey: Int, 
     Info("Daily check-in", "Earn 1–10 coins on your seven-day reward cycle.")
     Action("Daily check-in", checkin, kind = ButtonKind.Secondary)
     Action("Find a battle", find, !busy)
-    Action("View transactions", history, !busy, ButtonKind.Secondary)
 }
 
 @Composable
@@ -798,11 +864,9 @@ private fun History(vm: TurnixViewModel) {
     when (state) {
         HistoryUiState.Loading -> SkeletonScreen("history")
         HistoryUiState.Empty -> {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Art(R.drawable.turnix_empty_history, Modifier.size(92.dp))
+            SoftEmpty("No transactions yet", "Win an online battle or check in daily to earn coins.") {
+                Art(R.drawable.turnix_empty_history, Modifier.size(62.dp))
             }
-            CenteredTitle("No transactions yet")
-            CenteredText("Win an online battle or check in daily to earn coins.")
         }
         is HistoryUiState.Offline -> {
             if (state.entries.isEmpty()) {
@@ -813,8 +877,7 @@ private fun History(vm: TurnixViewModel) {
             Action("Retry transaction history", vm::refreshHistory, kind = ButtonKind.Secondary)
         }
         is HistoryUiState.Error -> {
-            Info("Transaction history", state.message)
-            Action("Retry transaction history", vm::refreshHistory, kind = ButtonKind.Secondary)
+            SoftError(state.message, vm::refreshHistory)
         }
         is HistoryUiState.CachedSyncing -> {
             CenteredText("Syncing latest transactions…")
@@ -825,9 +888,13 @@ private fun History(vm: TurnixViewModel) {
     }
     displayedEntries.forEach { entry ->
         key(entry.id) {
-            CardBox(padding = 12) {
+            Column(Modifier.fillMaxWidth().recessed(Panel).padding(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                    StatusBadge(true, 32)
+                    when (entry.type) {
+                        "daily_checkin" -> Coin(29)
+                        "referral_reward" -> Art(R.drawable.turnix_referral_gift, Modifier.size(30.dp))
+                        else -> StatusBadge(true, 29)
+                    }
                     Column(Modifier.weight(1f)) {
                         val title = entry.description ?: when (entry.type) {
                             "daily_checkin" -> if (entry.cycle != null) "Daily check-in · Day ${entry.cycle}" else "Daily check-in"
@@ -854,37 +921,54 @@ private fun History(vm: TurnixViewModel) {
 }
 
 @Composable
-private fun ProfileScreen(profile: Profile, streak: Int, navigate: (Page) -> Unit) {
-    CardBox(shape = FeatureShape, padding = 22) {
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            AccountAvatar(profile, 98)
-            Text(profile.name, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
-            Text("Google account", color = Muted, fontSize = 13.sp)
-            if (profile.role == "user") {
-                Surface(shape = CircleShape, color = Line) {
-                    Text("Player", Modifier.padding(horizontal = 13.dp, vertical = 3.dp),
-                        color = Violet, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                }
+private fun ProfileScreen(profile: Profile, streak: Int, season: SeasonXp?, navigate: (Page) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().clay(colors.primaryContainer).padding(18.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        AccountAvatar(profile, 64)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(profile.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Google account", color = Muted)
+        }
+        season?.let {
+            val medal = Medal.from(it.xp)
+            Art(medal.art, Modifier.size(38.dp), "${medal.title} rank")
+        }
+    }
+    Text("Player stats", style = MaterialTheme.typography.titleLarge)
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(Page.Coins to (profile.coins?.toString() ?: "—"), Page.Streak to "$streak days").forEach { (target, value) ->
+            Column(Modifier.weight(1f).fillMaxHeight().clay(
+                if (target == Page.Coins) colors.tertiaryContainer else colors.secondaryContainer, 24.dp)
+                .clickable(role = Role.Button) { navigate(target) }.padding(12.dp)) {
+                Text(if (target == Page.Coins) "Wallet" else "Login streak", color = Muted)
+                Text(value, style = MaterialTheme.typography.titleLarge)
             }
         }
     }
     MenuRow("Season rank") { navigate(Page.Season) }
-    MenuRow("Login streak · $streak days") { navigate(Page.Streak) }
-    Info("Email", profile.email.ifBlank { "Email unavailable" })
-    Info("Account role", profile.role.replaceFirstChar { it.titlecase() })
-    Info("Coin balance", profile.coins?.let { "$it coins" } ?: "Unavailable")
+    Text("Account details", style = MaterialTheme.typography.titleLarge)
+    CardBox {
+        Text("Email", color = Muted, style = MaterialTheme.typography.labelLarge)
+        Text(profile.email.ifBlank { "Email unavailable" })
+        HorizontalDivider(Modifier.padding(vertical = 5.dp), color = Line)
+        Text("Account role", color = Muted, style = MaterialTheme.typography.labelLarge)
+        Text(profile.role.replaceFirstChar { it.titlecase() })
+    }
 }
 
 @Composable
 private fun Settings(vibration: Boolean, toggle: (Boolean) -> Unit,
                      animations: Boolean, toggleAnimations: (Boolean) -> Unit,
                      pushEnabled: Boolean, togglePush: (Boolean) -> Unit,
+                     appearance: TurnixAppearance, setAppearance: (TurnixAppearance) -> Unit,
                      navigate: (Page) -> Unit, signOut: () -> Unit) {
     val context = LocalContext.current
     val permissionRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) togglePush(true)
     }
+    Text("APPEARANCE", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Muted)
+    SoftSegments(TurnixAppearance.entries, appearance, { it.label }, setAppearance)
     Text("GAMEPLAY", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Muted)
     CardBox {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -918,17 +1002,19 @@ private fun Settings(vibration: Boolean, toggle: (Boolean) -> Unit,
             })
         }
     }
-    Spacer(Modifier.height(12.dp))
     Text("ACCOUNT & SUPPORT", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Muted)
     MenuRow("My profile") { navigate(Page.Profile) }
     MenuRow("Privacy policy") { navigate(Page.Privacy) }
     MenuRow("About Turnix") { navigate(Page.About) }
-    Spacer(Modifier.height(48.dp))
     Action("Sign out", signOut, kind = ButtonKind.Danger)
 }
 
 @Composable
 private fun Privacy() {
+    CardBox(shape = FeatureShape) {
+        Text("Your data in Turnix", style = MaterialTheme.typography.titleLarge)
+        Text("How sign-in, online games and rewards use your account.", color = Muted)
+    }
     Info("Google account", "Turnix uses your Google account to sign you in. Firebase stores your account ID, name, email and profile photo URL.")
     Info("Online play", "Your display name is visible during matchmaking and to your opponent. Your email, profile and coin history are private to your account.")
     Info("Game and device data", "Firestore stores online matches and verified coin rewards. The vibration preference is saved on this device.")
@@ -937,7 +1023,7 @@ private fun Privacy() {
 @Composable
 private fun About() {
     Spacer(Modifier.height(20.dp))
-    Brand(102, "Version 1.1.7")
+    CardBox(shape = FeatureShape, padding = 18) { Brand(92, "Version ${BuildConfig.VERSION_NAME}") }
     Spacer(Modifier.height(12.dp))
     Info("Play your way", "A home for quick competitive games.")
     Info("Fair battles", "Compete online or practice with a bot.")
@@ -1009,7 +1095,7 @@ private data class SidebarPalette(
 )
 
 private val DarkSidebarPalette = SidebarPalette(
-    background = Color(0xFF211C38),
+    background = Color(0xFF252039),
     primaryText = Color(0xFFF5F2FF),
     secondaryText = Color(0xFFBDB6D3),
     mutedText = Color(0xFFA69DBE),
@@ -1023,7 +1109,7 @@ private val DarkSidebarPalette = SidebarPalette(
 )
 
 private val LightSidebarPalette = SidebarPalette(
-    background = Color(0xFFF7F5FC),
+    background = Color(0xFFF8F5FF),
     primaryText = Color(0xFF1A1530),
     secondaryText = Color(0xFF4A4266),
     mutedText = Color(0xFF5E5578),
@@ -1157,7 +1243,7 @@ private fun AccountMenu(
     navigate: (Page) -> Unit,
     signOut: () -> Unit,
 ) {
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val isDark = MaterialTheme.colorScheme.isDark
     val colors = if (isDark) DarkSidebarPalette else LightSidebarPalette
     var moreExpanded by rememberSaveable { mutableStateOf(false) }
     val chevronAngle by animateFloatAsState(
@@ -1169,8 +1255,8 @@ private fun AccountMenu(
     CompositionLocalProvider(LocalContentColor provides colors.primaryText) {
         Column(
             Modifier
+                .widthIn(max = 540.dp)
                 .fillMaxWidth(0.78f)
-                .widthIn(min = 260.dp, max = 380.dp)
                 .fillMaxHeight()
                 .clip(SidebarShape)
                 .background(colors.background)
@@ -1232,7 +1318,7 @@ private fun AccountMenu(
                 Modifier
                     .fillMaxWidth()
                     .clip(SidebarWalletShape)
-                    .background(colors.walletCard)
+                    .clay(colors.walletCard, 24.dp)
                     .border(1.dp, colors.divider, SidebarWalletShape)
                     .clickable(enabled = enabled, role = Role.Button) { navigate(Page.Coins) }
                     .padding(horizontal = 14.dp, vertical = 11.dp),
@@ -1381,8 +1467,7 @@ private fun SidebarMenuRow(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clip(SidebarRowShape)
-            .background(if (selected) colors.selectedSurface else Color.Transparent)
+            .then(if (selected) Modifier.recessed(colors.selectedSurface, 12.dp) else Modifier.clip(SidebarRowShape))
             .clickable(enabled = enabled, role = Role.Button, onClick = action)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1560,7 +1645,7 @@ private fun SidebarGlyphIcon(glyph: SidebarGlyph, color: Color, modifier: Modifi
 
 @Composable
 private fun MenuRow(label: String, icon: Int? = null, enabled: Boolean = true, action: () -> Unit) {
-    Surface(onClick = action, enabled = enabled, color = if (icon == null) Panel else Tile,
+    Surface(onClick = action, enabled = enabled, color = Color.Transparent,
         shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 51.dp).depthSurface(if (icon == null) Panel else Tile, 16.dp)) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1580,7 +1665,8 @@ private fun Board(board: List<String>, line: List<Int> = emptyList(), enabled: B
     // Snapshot cells present when this board first mounted so reconnecting doesn't replay old moves.
     val initialMarks = remember(boardKey) { board.toList() }
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Column(Modifier.widthIn(max = 350.dp).fillMaxWidth(if (decorative) 1f else .91f).aspectRatio(1f),
+        Column(Modifier.widthIn(max = 350.dp).fillMaxWidth(if (decorative) 1f else .96f).aspectRatio(1f)
+            .recessed(radius = 24.dp).padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             repeat(3) { row ->
                 Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1590,8 +1676,9 @@ private fun Board(board: List<String>, line: List<Int> = emptyList(), enabled: B
                         val highlight = index in line
                         val isNewMove = boardKey != null && mark.isNotEmpty() && initialMarks.getOrNull(index) != mark
                         val shape = RoundedCornerShape(13.dp)
-                        val cell = Modifier.weight(1f).fillMaxHeight().clip(shape)
-                            .background(if (highlight) Active else Tile)
+                        val cell = Modifier.weight(1f).fillMaxHeight()
+                            .then(if (mark.isEmpty()) Modifier.recessed(Panel, 12.dp)
+                                else Modifier.raised(if (highlight) Active else Tile, 12.dp))
                             .then(if (highlight) Modifier.border(1.dp, Mint.copy(alpha = .65f), shape) else Modifier)
                         val label = "Row ${row + 1}, column ${column + 1}: ${mark.ifBlank { "empty" }}"
                         val accessible = if (decorative) cell else cell.semantics { contentDescription = label }
@@ -1637,7 +1724,7 @@ internal fun StatusBadge(success: Boolean, size: Int,
             .background(if (success) Active else Tile)
             .border(1.dp, if (success) Mint.copy(alpha = .7f) else Line, CircleShape),
             contentAlignment = Alignment.Center) {
-            if (success) Art(R.drawable.turnix_check, Modifier.fillMaxSize(.65f))
+            if (success) Art(R.drawable.turnix_check, Modifier.fillMaxSize(.65f), tint = Mint)
             else Mark("O", Modifier.fillMaxSize(.55f))
         }
     }
@@ -1663,7 +1750,7 @@ private fun Brand(size: Int, subtitle: String = stringResource(R.string.brand_sl
             Art(R.drawable.turnix_logo, Modifier.size(size.dp))
         }
         Art(R.drawable.turnix_wordmark, Modifier.width(174.dp).aspectRatio(300f / 65f),
-            stringResource(R.string.app_name))
+            stringResource(R.string.app_name), tint = if (MaterialTheme.colorScheme.isDark) null else White)
         Text(subtitle, color = if (subtitle.startsWith("Version")) Muted else Violet,
             fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
     }
@@ -1681,31 +1768,35 @@ internal fun Coin(size: Int) = Art(R.drawable.turnix_coin, Modifier.size(size.dp
 
 @Composable
 private fun Mark(mark: String, modifier: Modifier) {
-    if (mark.isNotEmpty()) Art(if (mark == "X") R.drawable.turnix_x else R.drawable.turnix_o, modifier)
+    if (mark.isNotEmpty()) {
+        Art(if (mark == "X") R.drawable.turnix_x else R.drawable.turnix_o, modifier,
+            tint = if (mark == "X") Mint else Violet)
+    }
 }
 
 internal enum class ButtonKind { Primary, Secondary, Danger }
 
 @Composable
 internal fun Action(label: String, action: () -> Unit, enabled: Boolean = true,
+                   kind: ButtonKind = ButtonKind.Primary) =
+    Action(label, action, Modifier.fillMaxWidth(), enabled, kind)
+
+@Composable
+internal fun Action(label: String, action: () -> Unit, modifier: Modifier, enabled: Boolean = true,
                    kind: ButtonKind = ButtonKind.Primary) {
+    val colors = MaterialTheme.colorScheme
     val (background, foreground) = when (kind) {
-        ButtonKind.Primary -> Mint to Bg
-        ButtonKind.Secondary -> Panel to White
-        ButtonKind.Danger -> Danger to Pink
+        ButtonKind.Primary -> colors.primary to colors.onPrimary
+        ButtonKind.Secondary -> colors.surfaceVariant to colors.onSurface
+        ButtonKind.Danger -> colors.errorContainer to colors.onErrorContainer
     }
-    Button(onClick = action, enabled = enabled, shape = CardShape,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
-        border = if (kind == ButtonKind.Secondary) androidx.compose.foundation.BorderStroke(1.dp, Line) else null,
-        colors = ButtonDefaults.buttonColors(containerColor = background, contentColor = foreground)) {
-        Text(label, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-    }
+    SoftButton(label, action, modifier, enabled, background, foreground)
 }
 
 @Composable
 internal fun CardBox(color: Color = Panel, shape: RoundedCornerShape = CardShape, padding: Int = 15,
                     content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().depthSurface(color, if (shape == FeatureShape) 22.dp else 20.dp).padding(padding.dp),
+    Column(Modifier.fillMaxWidth().depthSurface(color, if (shape == FeatureShape) 26.dp else 20.dp).padding(padding.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
 }
 

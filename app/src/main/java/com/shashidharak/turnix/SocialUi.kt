@@ -1,29 +1,20 @@
 package com.shashidharak.turnix
 
 import android.content.Intent
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.runtime.key
+import com.shashidharak.turnix.ui.designsystem.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import android.content.ClipData
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -32,54 +23,62 @@ import java.util.Date
 
 @Composable
 internal fun FriendsScreen(vm: TurnixViewModel) {
-    if(vm.socialLoading&&vm.publicPlayerId==null)SkeletonScreen("profile")
-    SocialPageState(vm)
-    vm.publicPlayerId?.let { Info("Your player ID", "Share $it so friends can find you.") }
-    OutlinedTextField(vm.friendSearch, vm::onFriendSearchChanged, Modifier.fillMaxWidth(),
-        label = { Text("Search exact player ID") }, singleLine = true)
+    val colors = MaterialTheme.colorScheme
+    vm.publicPlayerId?.let { id ->
+        CardBox(color = colors.primaryContainer, shape = FeatureShape) {
+            Text("Your player ID", color = Muted)
+            Text(id, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        }
+    }
+    SoftField(vm.friendSearch, vm::onFriendSearchChanged, Modifier.fillMaxWidth(),
+        label = { Text("Search exact player ID") })
     Action("Find player", vm::searchFriend, vm.friendSearch.length == 10 && !vm.socialLoading)
+    vm.socialMessage?.let { if (vm.socialError) SoftError(it, vm::refreshSocial) else Info("Friends", it) }
+    if (vm.socialLoading && vm.friendRows.isEmpty() && vm.friendRequests.isEmpty()) {
+        SkeletonScreen("friends")
+    }
     vm.friendSearchResult?.let { card ->
         SocialPlayerCard(card) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Action("Send request", { vm.sendFriendRequest(card) }, !vm.socialLoading)
-                TextButton(onClick = { vm.blockPlayer(card) }, enabled = !vm.socialLoading) { Text("Block") }
+                Action("Send request", { vm.sendFriendRequest(card) }, Modifier.weight(1.5f), !vm.socialLoading)
+                Action("Block", { vm.blockPlayer(card) }, Modifier.weight(1f), !vm.socialLoading, ButtonKind.Secondary)
             }
         }
     }
-    Text("Friend requests", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-    if (vm.friendRequests.isEmpty()) Info("No pending requests", "New friend requests will appear here.")
+    Text("Friend requests", style = MaterialTheme.typography.titleLarge)
+    if (!vm.socialLoading && !vm.socialError && vm.friendRequests.isEmpty()) {
+        SoftEmpty("No pending requests", "New friend requests will appear here.")
+    }
     vm.friendRequests.forEach { request ->
-        SocialPlayerCard(request.card) {
-            if (request.outgoing) {
-                Text("Request sent", color = Muted)
-                Action("Cancel request", { vm.respondFriendRequest(request, false) }, !vm.socialLoading, ButtonKind.Secondary)
-            } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Action("Accept", { vm.respondFriendRequest(request, true) }, !vm.socialLoading)
-                Action("Reject", { vm.respondFriendRequest(request, false) }, !vm.socialLoading, ButtonKind.Secondary)
+        key(request.id) {
+            SocialPlayerCard(request.card) {
+                Text(if (request.outgoing) "Request sent" else "Incoming request", color = Violet)
+                if (request.outgoing) {
+                    Action("Cancel request", { vm.respondFriendRequest(request, false) }, !vm.socialLoading, ButtonKind.Secondary)
+                } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Action("Accept", { vm.respondFriendRequest(request, true) }, Modifier.weight(1f), !vm.socialLoading)
+                    Action("Reject", { vm.respondFriendRequest(request, false) }, Modifier.weight(1f), !vm.socialLoading, ButtonKind.Secondary)
+                }
             }
         }
     }
-    Text("Friends · ${vm.friendRows.size}", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-    if (vm.friendRows.isEmpty()) Info("Your friends list is empty", "Search using a player ID to add friends.")
+    Text("Friends · ${vm.friendRows.size}", style = MaterialTheme.typography.titleLarge)
+    if (!vm.socialLoading && !vm.socialError && vm.friendRows.isEmpty()) {
+        SoftEmpty("Find a friend", "Search using a player ID to add friends.")
+    }
     vm.friendRows.forEach { card ->
-        SocialPlayerCard(card) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        key(card.playerId) {
+            SocialPlayerCard(card) {
                 Action("Challenge", { vm.challengeFriend(card, vm.selectedGame) }, !vm.socialLoading)
-                TextButton(onClick = { vm.removeFriend(card) }, enabled = !vm.socialLoading) { Text("Remove") }
-                TextButton(onClick = { vm.blockPlayer(card) }, enabled = !vm.socialLoading) { Text("Block") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Action("Remove", { vm.removeFriend(card) }, Modifier.weight(1f), !vm.socialLoading, ButtonKind.Secondary)
+                    Action("Block", { vm.blockPlayer(card) }, Modifier.weight(1f), !vm.socialLoading, ButtonKind.Secondary)
+                }
             }
         }
     }
-    if(vm.friendHasMore)Action(if(vm.socialLoading)"Loading…" else "Load more friends",vm::loadMoreFriends,!vm.socialLoading,ButtonKind.Secondary)
-}
-
-@Composable
-private fun SocialPageState(vm: TurnixViewModel) {
-    if (vm.socialLoading) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-        CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-    }
-    vm.socialMessage?.let { Info(if (vm.socialError) "Could not complete" else "Turnix", it) }
-    if (vm.socialError) Action("Retry", vm::refreshSocial, !vm.socialLoading, ButtonKind.Secondary)
+    if (vm.friendHasMore) Action(if (vm.socialLoading) "Loading…" else "Load more friends",
+        vm::loadMoreFriends, !vm.socialLoading, ButtonKind.Secondary)
 }
 
 @Composable
@@ -99,54 +98,75 @@ private fun SocialPlayerCard(card: SocialCard, content: @Composable () -> Unit) 
 
 @Composable
 internal fun PrivateRoomScreen(vm: TurnixViewModel) {
-    Text("Private battle", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
-    Text("Choose a game, create a six-character code, then both players mark Ready.", color = Muted)
-    GameKind.entries.forEach { game ->
-        OutlinedButton(onClick = { vm.createRoom(game) }, enabled = !vm.socialLoading,
-            modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text("Create ${game.title} room") }
-    }
-    OutlinedTextField(vm.roomInput, vm::onRoomInputChanged, Modifier.fillMaxWidth(),
-        label = { Text("Room code") }, singleLine = true)
-    Action("Join room", vm::joinRoom, vm.roomInput.length == 6 && !vm.socialLoading)
+    val colors = MaterialTheme.colorScheme
     vm.roomCode.takeIf(String::isNotBlank)?.let { code ->
-        val clipboard = LocalClipboardManager.current
+        val clipboard = LocalClipboard.current
+        val scope = rememberCoroutineScope()
         val context = LocalContext.current
-        CardBox(shape = RoundedCornerShape(22.dp)) {
-            Text("Room code", color = Muted)
-            Text(code, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, color = Mint)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(onClick = { clipboard.setText(AnnotatedString(code)) }) { Text("Copy code") }
-                OutlinedButton(onClick = {
+        CardBox(color = colors.primaryContainer, shape = FeatureShape) {
+            Column(Modifier.fillMaxWidth().recessed().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Room code", color = Muted)
+                Text(code, fontSize = 30.sp, fontWeight = FontWeight.Black, color = Violet)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Action("Copy code", {
+                    scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Room code", code))) }
+                }, kind = ButtonKind.Secondary, modifier = Modifier.weight(1f))
+                Action("Share", {
                     context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"; putExtra(Intent.EXTRA_TEXT, "Join my Turnix battle with room code $code")
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, "Join my Turnix battle with room code $code")
                     }, "Share room code"))
-                }) { Text("Share") }
+                }, modifier = Modifier.weight(1f))
             }
             vm.roomState?.let { room ->
-                Text(room.game.title, fontWeight = FontWeight.Bold)
-                Text("${room.hostName} · ${if (room.hostReady) "Ready" else "Not ready"}")
-                Text("${room.guestName} · ${if (room.guestReady) "Ready" else "Not ready"}")
+                Text(room.game.title, style = MaterialTheme.typography.titleLarge)
+                RoomParticipant(room.hostName, "Host", room.hostReady)
+                RoomParticipant(room.guestName, "Guest", room.guestReady)
                 if (room.status == "waiting") Action("Ready", vm::setRoomReady, !vm.socialLoading)
-                if (room.status == "active") Info("Battle starting", "The server has opened your private match.")
+                if (room.status == "active") Text("Battle starting", color = Mint)
+            } ?: run {
+                if (!vm.roomError) SkeletonScreen("room")
             }
         }
     }
     vm.socialMessage?.let { Info(if (vm.roomError) "Room issue" else "Room", it) }
+    Text("Join a room", style = MaterialTheme.typography.titleLarge)
+    SoftField(vm.roomInput, vm::onRoomInputChanged, Modifier.fillMaxWidth(), label = { Text("Six-character room code") })
+    Action("Join room", vm::joinRoom, vm.roomInput.length == 6 && !vm.socialLoading)
+    Text("Create a room", style = MaterialTheme.typography.titleLarge)
+    Text("Choose a game, then both players mark Ready.", color = Muted)
+    GameKind.entries.forEach { game ->
+        SoftButton("Create ${game.title} room", { vm.createRoom(game) }, Modifier.fillMaxWidth(),
+            !vm.socialLoading, color = Panel, foreground = White)
+    }
+}
+
+@Composable
+private fun RoomParticipant(name: String, role: String, ready: Boolean) {
+    Row(Modifier.fillMaxWidth().recessed(Panel, 12.dp).padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(role, color = Muted, style = MaterialTheme.typography.labelMedium)
+            Text(name, fontWeight = FontWeight.Bold)
+        }
+        Text(if (ready) "Ready" else "Waiting", color = if (ready) Mint else Muted)
+    }
 }
 
 @Composable
 internal fun ChallengesScreen(vm: TurnixViewModel) {
-    Text("Friend challenges", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+    Text("Incoming invitations", style = MaterialTheme.typography.titleLarge)
     Text("Choose a friend from Friends to send a challenge. Invitations expire automatically.", color = Muted)
     if (vm.socialLoading&&vm.challengeInvites.isEmpty())SkeletonScreen("matches")
     else if (vm.challengeInvites.isEmpty()) Info("No incoming challenges", "Accepted invitations open in the game screen.")
     vm.challengeInvites.forEach { invite ->
-        CardBox {
+        CardBox(color = Active, shape = FeatureShape) {
             Text("${invite.fromName} challenged you", fontWeight = FontWeight.Bold)
             Text("${invite.game.title} · Expires ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(invite.expiresAt))}", color = Muted)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Action("Accept", { vm.respondChallenge(invite, true) }, !vm.socialLoading)
-                Action("Decline", { vm.respondChallenge(invite, false) }, !vm.socialLoading, ButtonKind.Secondary)
+                Action("Accept", { vm.respondChallenge(invite, true) }, Modifier.weight(1f), !vm.socialLoading)
+                Action("Decline", { vm.respondChallenge(invite, false) }, Modifier.weight(1f), !vm.socialLoading, ButtonKind.Secondary)
             }
         }
     }
@@ -164,12 +184,13 @@ internal fun ChallengesScreen(vm: TurnixViewModel) {
 
 @Composable
 internal fun NotificationCenterScreen(vm: TurnixViewModel) {
-    Text("Notifications", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
-    if (vm.socialLoading && vm.notifications.isEmpty()) repeat(3) { CardBox { Text("Loading notifications…", color = Muted) } }
-    if (!vm.socialLoading && vm.notifications.isEmpty() && vm.announcements.isEmpty())
-        Info("You’re all caught up", "Friend requests, invitations and announcements will appear here.")
+    Text("Activity", style = MaterialTheme.typography.titleLarge)
+    if (vm.socialLoading && vm.notifications.isEmpty()) SkeletonScreen("notifications")
+    if (!vm.socialLoading && !vm.socialError && vm.notifications.isEmpty() && vm.announcements.isEmpty())
+        SoftEmpty("You’re all caught up", "Friend requests, invitations and announcements will appear here.")
     vm.notifications.forEach { item ->
-        CardBox {
+        CardBox(color = if (item.read) Panel else MaterialTheme.colorScheme.primaryContainer) {
+            if (!item.read) Text("New", color = Violet, style = MaterialTheme.typography.labelMedium)
             Text(notificationTitle(item.type), fontWeight = FontWeight.Bold)
             Text(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(item.createdAt)), color = Muted, fontSize = 12.sp)
             when (item.type) {
@@ -179,14 +200,15 @@ internal fun NotificationCenterScreen(vm: TurnixViewModel) {
                 }
                 "rematch_invitation" -> item.sourceMatchId?.let { source ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Action("Accept rematch", { vm.respondRematch(source, true) }, !vm.socialLoading)
-                        Action("Decline", { vm.respondRematch(source, false) }, !vm.socialLoading, ButtonKind.Secondary)
+                        Action("Accept rematch", { vm.respondRematch(source, true) }, Modifier.weight(1.35f), !vm.socialLoading)
+                        Action("Decline", { vm.respondRematch(source, false) }, Modifier.weight(1f), !vm.socialLoading, ButtonKind.Secondary)
                     }
                 }
                 "challenge_accepted", "rematch_accepted" -> item.matchId?.let { Action("Open battle", { vm.openSocialMatch(it) }) }
             }
         }
     }
+    if (vm.announcements.isNotEmpty()) Text("Announcements", style = MaterialTheme.typography.titleLarge)
     vm.announcements.forEach { news -> CardBox { Text(news.title, fontWeight = FontWeight.Bold); Text(news.body) } }
     if(vm.notificationsHasMore)Action(if(vm.socialLoading)"Loading…" else "Load older notifications",vm::loadMoreNotifications,!vm.socialLoading,ButtonKind.Secondary)
     vm.socialMessage?.let { Info(if (vm.socialError) "Could not load" else "Notifications", it) }

@@ -5,98 +5,102 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.State
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.shashidharak.turnix.ui.designsystem.*
 
-/** One inexpensive gradient and offset base shared by all dimensional surfaces. */
 @Composable
-internal fun Modifier.depthSurface(color: Color = Panel, radius: Dp = 20.dp): Modifier {
-    val shape = remember(radius) { RoundedCornerShape(radius) }
-    val face = remember(color) { Brush.verticalGradient(listOf(color.copy(alpha = 1f).let { it.copy(red = (it.red + .045f).coerceAtMost(1f), green = (it.green + .045f).coerceAtMost(1f), blue = (it.blue + .045f).coerceAtMost(1f)) }, color)) }
-    return this
-        .drawBehind {
-            drawRoundRect(Color.Black.copy(alpha = .25f), topLeft = androidx.compose.ui.geometry.Offset(0f, 4.dp.toPx()),
-                size = size, cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius.toPx()))
-        }
-        .clip(shape)
-        .background(face, shape)
-        .drawWithContent {
-            drawContent()
-            drawRect(Color.White.copy(alpha = .10f), size = androidx.compose.ui.geometry.Size(size.width, 1.dp.toPx()))
-            drawRect(Color.Black.copy(alpha = .15f), topLeft = androidx.compose.ui.geometry.Offset(0f, size.height - 3.dp.toPx()),
-                size = androidx.compose.ui.geometry.Size(size.width, 3.dp.toPx()))
-        }
-}
+internal fun Modifier.depthSurface(color: Color = Panel, radius: Dp = 20.dp): Modifier =
+    if (radius >= 22.dp) clay(color, radius.coerceAtLeast(24.dp)) else raised(color, radius)
 
-/** Skeleton phase is created once by this screen, then passed to every placeholder. */
+/** One animation per screen. The shimmer phase is read in draw, never in layout or composition. */
 @Composable
 internal fun SkeletonScreen(kind: String) {
     val moving = LocalMotionEnabled.current && LocalAppResumed.current
-    val p = if (moving) {
-        val transition = rememberInfiniteTransition(label = "screen shimmer")
-        val phase by transition.animateFloat(0f, 1f,
-            animationSpec = infiniteRepeatable(tween(1700, easing = LinearEasing)), label = "shared phase")
-        phase
-    } else 0f
-    when (kind) {
-        "checkin" -> {
-            SkeletonBar(140.dp, p)
-            repeat(2) { SkeletonBar(72.dp, p) }
-        }
-        "referrals" -> {
-            SkeletonBar(120.dp, p)
-            repeat(3) { SkeletonBar(56.dp, p) }
-        }
-        "leaderboard" -> {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                repeat(3) { SkeletonBar(140.dp, p, Modifier.weight(1f)) }
+    val phase = if (moving) {
+        rememberInfiniteTransition(label = "Loading").animateFloat(0f, 1f,
+            animationSpec = infiniteRepeatable(tween(1500, easing = LinearEasing)), label = "Shimmer")
+    } else null
+
+    Column(Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = "Loading" },
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        when (kind) {
+            "checkin" -> {
+                SkeletonBar(142.dp, phase)
+                repeat(2) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        repeat(4) { SkeletonBar(72.dp, phase, Modifier.weight(1f)) }
+                    }
+                }
             }
-            Spacer(Modifier.height(14.dp))
-            repeat(4) { SkeletonBar(60.dp, p); Spacer(Modifier.height(8.dp)) }
-        }
-        "history" -> {
-            SkeletonBar(74.dp, p)
-            Spacer(Modifier.height(14.dp))
-            repeat(4) { SkeletonBar(70.dp, p); Spacer(Modifier.height(10.dp)) }
-        }
-        "missions" -> {
-            SkeletonBar(130.dp, p)
-            Spacer(Modifier.height(12.dp))
-            repeat(3) { SkeletonBar(100.dp, p); Spacer(Modifier.height(10.dp)) }
-        }
-        "season", "medals" -> {
-            SkeletonBar(180.dp, p)
-            Spacer(Modifier.height(12.dp))
-            repeat(3) { SkeletonBar(58.dp, p); Spacer(Modifier.height(10.dp)) }
-        }
-        "streak" -> {
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                repeat(7) { SkeletonBar(52.dp, p, Modifier.weight(1f)) }
+            "leaderboard" -> {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(110, 142, 96).forEach { SkeletonBar(it.dp, phase, Modifier.weight(1f)) }
+                }
+                repeat(4) { SkeletonRow(51.dp, phase) }
             }
+            "history" -> repeat(4) { SkeletonRow(55.dp, phase) }
+            "missions" -> repeat(3) { SkeletonBar(92.dp, phase) }
+            "season" -> {
+                SkeletonBar(180.dp, phase)
+                repeat(3) { SkeletonRow(49.dp, phase) }
+            }
+            "medals", "friends", "notifications", "matches" -> repeat(3) { SkeletonRow(58.dp, phase) }
+            "referrals" -> {
+                SkeletonBar(138.dp, phase)
+                SkeletonBar(58.dp, phase)
+                repeat(2) { SkeletonRow(60.dp, phase) }
+            }
+            "streak" -> Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                repeat(7) { SkeletonBar(51.dp, phase, Modifier.weight(1f)) }
+            }
+            "room" -> repeat(2) { SkeletonRow(48.dp, phase) }
+            else -> SkeletonBar(100.dp, phase)
         }
-        else -> SkeletonBar(100.dp, p)
     }
 }
 
 @Composable
-private fun SkeletonBar(height: Dp, phase: Float, modifier: Modifier = Modifier) {
-    val base = Color(0xFF2B2941)
-    val brush = remember(phase) {
-        Brush.linearGradient(listOf(base, if (phase > 0f) Color(0xFF49445F) else base, base),
-            start = androidx.compose.ui.geometry.Offset(phase * 1200f - 500f, 0f),
-            end = androidx.compose.ui.geometry.Offset(phase * 1200f + 150f, 0f))
+private fun SkeletonRow(height: Dp, phase: State<Float>?) {
+    Row(Modifier.fillMaxWidth().recessed(Panel, 18.dp).height(height).padding(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        SkeletonBar(30.dp, phase, Modifier.width(30.dp), 12.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            SkeletonBar(10.dp, phase, Modifier.fillMaxWidth(.76f), 6.dp)
+            SkeletonBar(7.dp, phase, Modifier.fillMaxWidth(.49f), 5.dp)
+        }
     }
-    Spacer(modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(18.dp)).background(brush))
+}
+
+@Composable
+private fun SkeletonBar(height: Dp, phase: State<Float>?, modifier: Modifier = Modifier, radius: Dp = 18.dp) {
+    val base = lerp(Panel, MaterialTheme.colorScheme.outline, .23f)
+    val highlight = lerp(base, White, .14f)
+    Spacer(modifier.fillMaxWidth().height(height).recessed(base, radius).drawWithCache {
+        val width = size.width
+        val corner = CornerRadius(radius.toPx())
+        val streak = Brush.horizontalGradient(listOf(Color.Transparent, highlight, Color.Transparent),
+            startX = 0f, endX = (width * .66f).coerceAtLeast(1f))
+        onDrawBehind {
+            phase?.let {
+                translate(left = width * (1.7f * it.value - .67f)) {
+                    drawRoundRect(streak, size = size.copy(width = width * .66f), cornerRadius = corner)
+                }
+            }
+        }
+    })
 }

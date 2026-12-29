@@ -14,7 +14,7 @@ data class RoomSnapshot(
 )
 data class ChallengeInvite(val id:String,val game:GameKind,val fromName:String="Friend",val expiresAt:Long=0L,val outgoing:Boolean=false)
 data class SocialNotification(
-    val id:String,val type:String,val createdAt:Long,val matchId:String?,val challengeId:String?,val sourceMatchId:String?
+    val id:String,val type:String,val createdAt:Long,val matchId:String?,val challengeId:String?,val sourceMatchId:String?,val read:Boolean = true
 )
 data class SocialNotificationPage(val items:List<SocialNotification>,val unreadCount:Int,val hasMore:Boolean,val cursorMillis:Long?,val cursorId:String?)
 data class Announcement(val id:String,val title:String,val body:String,val createdAt:Long)
@@ -76,7 +76,7 @@ internal class SocialRepository(private val db:FirebaseFirestore) {
             val map=raw as? Map<*,*> ?: return@mapNotNull null
             SocialNotification(map["id"] as? String ?: return@mapNotNull null,
                 map["type"] as? String ?: "announcement",(map["createdAt"] as? Number)?.toLong() ?: 0,
-                map["matchId"] as? String,map["challengeId"] as? String,map["sourceMatchId"] as? String)
+                map["matchId"] as? String,map["challengeId"] as? String,map["sourceMatchId"] as? String, map["read"] as? Boolean ?: true)
         }
         val cursor=result["nextCursor"] as? Map<*,*>
         return SocialNotificationPage(items,(result["unreadCount"] as? Number)?.toInt()?:0,result["hasMore"]==true,

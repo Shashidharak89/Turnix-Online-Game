@@ -873,13 +873,14 @@ fun CheckBadgeAnimated(
     val drawnPath = remember { Path() }
     val measure = remember { PathMeasure() }
 
+    val successTint = Mint
     Canvas(modifier = modifier) {
         val s = size.minDimension / 128f
         val center = Offset(size.width * 0.5f, size.height * 0.5f)
         withTransform({ scale(badgeScale.value, badgeScale.value, center) }) {
             drawCircle(color = Color(0xFF263D3D), radius = 47f * s, center = center)
             drawCircle(
-                color = Mint,
+                color = successTint,
                 radius = 47f * s,
                 center = center,
                 style = Stroke(width = 2.5f * s)
@@ -889,7 +890,7 @@ fun CheckBadgeAnimated(
         fullPath.moveTo(42f * s, 65f * s)
         fullPath.lineTo(56f * s, 80f * s)
         fullPath.lineTo(86f * s, 48f * s)
-        drawPartialPath(fullPath, drawnPath, measure, checkProgress.value, Mint, 8f * s)
+        drawPartialPath(fullPath, drawnPath, measure, checkProgress.value, successTint, 8f * s)
     }
 }
 
@@ -927,10 +928,11 @@ fun MissionCheckAnimated(
     val drawnPath = remember { Path() }
     val measure = remember { PathMeasure() }
 
+    val missionTint = Violet
     Canvas(modifier = modifier) {
         val s = size.minDimension / 128f
         drawRoundRect(
-            color = Violet,
+            color = missionTint,
             topLeft = Offset(29f * s, 29f * s),
             size = Size(70f * s, 70f * s),
             cornerRadius = CornerRadius(13f * s, 13f * s),
@@ -940,7 +942,7 @@ fun MissionCheckAnimated(
         fullPath.moveTo(44f * s, 65f * s)
         fullPath.lineTo(57f * s, 78f * s)
         fullPath.lineTo(86f * s, 49f * s)
-        drawPartialPath(fullPath, drawnPath, measure, progress.value, Violet, 6f * s)
+        drawPartialPath(fullPath, drawnPath, measure, progress.value, missionTint, 6f * s)
     }
 }
 
@@ -966,6 +968,7 @@ fun TurnActiveDot(
         pulseT = 1f
     }
 
+    val turnTint = Mint
     Canvas(modifier = modifier) {
         val s = size.minDimension / 128f
         val center = Offset(size.width * 0.5f, size.height * 0.5f)
@@ -974,13 +977,13 @@ fun TurnActiveDot(
             val radius = (25f + (43f - 25f) * k) * s
             val alpha = 0.52f * (1f - k)
             drawCircle(
-                color = Mint.copy(alpha = alpha),
+                color = turnTint.copy(alpha = alpha),
                 radius = radius,
                 center = center,
                 style = Stroke(width = 4f * s)
             )
         }
-        drawCircle(color = Mint, radius = 25f * s, center = center)
+        drawCircle(color = turnTint, radius = 25f * s, center = center)
     }
 }
 
@@ -1023,6 +1026,8 @@ fun TicTacToeMarkAnimated(
     val temp = remember { Path() }
     val measure = remember { PathMeasure() }
 
+    val xTint = Mint
+    val oTint = Violet
     Canvas(modifier = modifier) {
         val s = size.minDimension / 128f
         if (mark == "X") {
@@ -1031,16 +1036,16 @@ fun TicTacToeMarkAnimated(
             stroke1.reset()
             stroke1.moveTo(26f * s, 26f * s)
             stroke1.lineTo(102f * s, 102f * s)
-            drawPartialPath(stroke1, temp, measure, p1, Mint, 12f * s)
+            drawPartialPath(stroke1, temp, measure, p1, xTint, 12f * s)
 
             stroke2.reset()
             stroke2.moveTo(102f * s, 26f * s)
             stroke2.lineTo(26f * s, 102f * s)
-            drawPartialPath(stroke2, temp, measure, p2, Mint, 12f * s)
+            drawPartialPath(stroke2, temp, measure, p2, xTint, 12f * s)
         } else {
             val radius = 39f * s
             drawArc(
-                color = Violet,
+                color = oTint,
                 startAngle = -90f,
                 sweepAngle = 360f * progress.value,
                 useCenter = false,
@@ -1133,10 +1138,11 @@ fun BattleshipMissAnimated(
         }
     }
 
+    val missTint = Muted
     Canvas(modifier = modifier) {
         val s = size.minDimension / 128f
         drawCircle(
-            color = Muted,
+            color = missTint,
             radius = 12f * s * scale.value,
             center = Offset(size.width * 0.5f, size.height * 0.5f)
         )
@@ -1193,6 +1199,8 @@ fun HeroGuardAnimated(
     }
 
     val shield = remember { Path() }
+    val guardTint = Mint
+    val guardSurface = Panel
     Canvas(modifier = modifier) {
         val s = size.minDimension / 128f
         val center = Offset(size.width * 0.5f, size.height * 0.5f)
@@ -1207,20 +1215,20 @@ fun HeroGuardAnimated(
         if (glowAlpha.value > 0.01f) {
             drawPath(
                 path = shield,
-                color = Mint.copy(alpha = glowAlpha.value),
+                color = guardTint.copy(alpha = glowAlpha.value),
                 style = Stroke(width = 7f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
         }
 
         withTransform({ scale(scale.value, scale.value, center) }) {
-            drawPath(path = shield, color = Panel)
+            drawPath(path = shield, color = guardSurface)
             drawPath(
                 path = shield,
-                color = Mint,
+                color = guardTint,
                 style = Stroke(width = 3f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
-            drawLine(Mint, Offset(54f * s, 53f * s), Offset(74f * s, 53f * s), 6f * s, StrokeCap.Round)
-            drawLine(Mint, Offset(64f * s, 43f * s), Offset(64f * s, 63f * s), 6f * s, StrokeCap.Round)
+            drawLine(guardTint, Offset(54f * s, 53f * s), Offset(74f * s, 53f * s), 6f * s, StrokeCap.Round)
+            drawLine(guardTint, Offset(64f * s, 43f * s), Offset(64f * s, 63f * s), 6f * s, StrokeCap.Round)
         }
     }
 }
