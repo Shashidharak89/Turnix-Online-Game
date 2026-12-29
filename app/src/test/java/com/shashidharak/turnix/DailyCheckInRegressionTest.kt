@@ -107,6 +107,15 @@ class DailyCheckInRegressionTest {
     }
 
     @Test
+    fun appCheckVerificationExceptionIsDistinctFromAuthFailure() {
+        val error = FirebaseAppCheckVerificationException("App Check failed", IllegalStateException("403"))
+        assertEquals("APP_CHECK_FAILED", FirebaseDiagnostics.errorCode(error))
+        val msg = FirebaseDiagnostics.userMessage(error, "fallback")
+        assertTrue(msg.contains("App Check") || msg.contains("Play Integrity"))
+        assertFalse(msg.contains("Sign in with Google"))
+    }
+
+    @Test
     fun checkInUiStateModelsAllRequiredIndependentStates() {
         val states: List<DailyCheckInUiState> = listOf(
             DailyCheckInUiState.Loading,

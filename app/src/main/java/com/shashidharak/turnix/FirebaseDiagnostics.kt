@@ -25,14 +25,17 @@ internal object FirebaseDiagnostics {
 
     private fun rootCause(error: Throwable): Throwable {
         val causes = generateSequence(error) { it.cause }.take(8).toList()
-        return causes.firstOrNull { it is FirebaseGateException } ?: causes.firstOrNull {
-            it is FirebaseFirestoreException || it is FirebaseFunctionsException || it is FirebaseAuthException
-        } ?: causes.lastOrNull() ?: error
+        return causes.firstOrNull { it is FirebaseAppCheckVerificationException }
+            ?: causes.firstOrNull { it is FirebaseGateException }
+            ?: causes.firstOrNull {
+                it is FirebaseFirestoreException || it is FirebaseFunctionsException || it is FirebaseAuthException
+            } ?: causes.lastOrNull() ?: error
     }
 
     internal fun errorCode(error: Any): String {
         val cause = (error as? Throwable)?.let(::rootCause) ?: error
         return when (cause) {
+            is FirebaseAppCheckVerificationException -> "APP_CHECK_FAILED"
             is FirebaseGateException -> cause.gate.name
             is FirebaseFirestoreException -> cause.code.name
             is FirebaseFunctionsException -> cause.code.name
@@ -74,6 +77,13 @@ internal object FirebaseDiagnostics {
 
     fun userMessage(error: Throwable, fallback: String): String {
         val cause = rootCause(error)
+        if (cause is FirebaseAppCheckVerificationException) {
+            return if (BuildConfig.DEBUG) {
+                "App Check debug token is not authorized in Firebase Console for this debug build. Register the device debug token in Firebase App Check and retry."
+            } else {
+                "App verification (Play Integrity) failed for this build. Install Turnix from Google Play testing and retry."
+            }
+        }
         if (cause is FirebaseGateException) return when (cause.gate) {
             FirebaseGate.SIGN_IN_REQUIRED -> "Sign in with Google to continue."
             FirebaseGate.TOKEN_UNAVAILABLE -> "Turnix could not verify your sign-in right now. Your account remains signed in; check your connection and retry."

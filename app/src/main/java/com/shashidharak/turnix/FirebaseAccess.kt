@@ -3,15 +3,22 @@ package com.shashidharak.turnix
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GetTokenResult
 import com.google.firebase.functions.FirebaseFunctions
+import com.google.firebase.functions.FirebaseFunctionsException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.tasks.await
 import java.util.concurrent.TimeUnit
+
+internal class FirebaseAppCheckVerificationException(
+    message: String,
+    cause: Throwable? = null,
+) : Exception(message, cause)
 
 internal enum class FirebaseGate { SIGN_IN_REQUIRED, TOKEN_UNAVAILABLE, GOOGLE_PROVIDER }
 
@@ -157,18 +164,45 @@ internal object FirebaseAccess {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                if (error is FirebaseFunctionsException && error.code == FirebaseFunctionsException.Code.UNAUTHENTICATED) {
+                    val appCheckDiagnosis = diagnoseAppCheckAvailability()
+                    if (appCheckDiagnosis != null) {
+                        FirebaseDiagnostics.log("AppCheck", name, "token_check", appCheckDiagnosis,
+                            authReady = FirebaseAuth.getInstance().currentUser != null,
+                            region = REGION, stage = "post_401_app_check_probe")
+                        throw FirebaseAppCheckVerificationException(
+                            "Firebase App Check verification failed (${appCheckDiagnosis.javaClass.simpleName}).",
+                            appCheckDiagnosis,
+                        )
+                    }
+                }
                 FirebaseDiagnostics.log("CloudFunctions", name, "callable", error,
                     authReady = FirebaseAuth.getInstance().currentUser != null,
                     region = REGION, stage = "sdk_managed_auth_app_check_callable_response")
-                val retryable = error is com.google.firebase.functions.FirebaseFunctionsException &&
+                val retryable = error is FirebaseFunctionsException &&
                     error.code in setOf(
-                        com.google.firebase.functions.FirebaseFunctionsException.Code.UNAVAILABLE,
-                        com.google.firebase.functions.FirebaseFunctionsException.Code.DEADLINE_EXCEEDED,
+                        FirebaseFunctionsException.Code.UNAVAILABLE,
+                        FirebaseFunctionsException.Code.DEADLINE_EXCEEDED,
                     )
                 if (!retrySafe || !retryable || index == attempts - 1) throw error
                 delay(250L)
             }
         }
         error("Callable retry loop ended without a response.")
+    }
+
+    /**
+     * Best-effort post-401 diagnostic probe. Never logs the token value and never blocks or
+     * bypasses callable execution. Returns the failure throwable if App Check cannot mint a token.
+     */
+    private suspend fun diagnoseAppCheckAvailability(): Throwable? = try {
+        val result = withOperationDeadline(5_000L, "App Check diagnostic probe") {
+            FirebaseAppCheck.getInstance().getAppCheckToken(false).await()
+        }
+        if (result.token.isBlank()) IllegalStateException("App Check returned an empty token.") else null
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        error
     }
 }
