@@ -68,9 +68,10 @@ class ProgressionRepository(private val db: FirebaseFirestore) {
         requireNotNull(clock.get(Source.SERVER).await().getTimestamp("time")).toDate().time
     } ?: error("Could not verify the server date.")
 
-    suspend fun dailyCheckIn(claim: Boolean): Map<*, *> {
+    suspend fun dailyCheckIn(uid: String, claim: Boolean): Map<*, *> {
         val name = if (claim) "claimDailyCheckIn" else "getDailyCheckIn"
-        return FirebaseAccess.callable(name) as? Map<*, *> ?: error("Invalid check-in response.")
+        return FirebaseAccess.callable(name, expectedUid = uid, retrySafe = true) as? Map<*, *>
+            ?: error("Invalid check-in response from $name.")
     }
 
     suspend fun streakDays(uid: String, today: Long): Set<Long> = coroutineScope {
@@ -92,7 +93,7 @@ class ProgressionRepository(private val db: FirebaseFirestore) {
     suspend fun seasons(uid: String, today: LocalDate): List<SeasonXp> {
         val id = TurnixCalendar.season(today)
         if (archived[uid] != id) {
-            FirebaseAccess.callable("refreshSeasonArchive")
+            FirebaseAccess.callable("refreshSeasonArchive", expectedUid = uid, retrySafe = true)
             archived[uid] = id
         }
         return user(uid).collection("seasons").get(Source.DEFAULT).await().documents.map {
@@ -137,9 +138,10 @@ class ProgressionRepository(private val db: FirebaseFirestore) {
         MissionBoard(window, missions, seasonLoad.await())
     }
 
-    suspend fun claim(window: MissionWindow, mission: Mission): MissionGrant {
+    suspend fun claim(uid: String, window: MissionWindow, mission: Mission): MissionGrant {
         val result = FirebaseAccess.callable("claimMissionReward",
-            mapOf("scope" to window.scope.key, "windowId" to window.id, "index" to mission.index))
+            mapOf("scope" to window.scope.key, "windowId" to window.id, "index" to mission.index),
+            expectedUid = uid, retrySafe = true)
             as? Map<*, *> ?: error("Invalid mission response.")
         val seasonId = result["season"] as? String
         val xp = (result["seasonalXp"] as? Number)?.toInt()

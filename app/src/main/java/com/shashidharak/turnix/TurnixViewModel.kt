@@ -660,7 +660,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         referralMessage = null
         viewModelScope.launch {
             try {
-                referralCall("attachReferral", mapOf("code" to code))
+                referralCall("attachReferral", mapOf("code" to code), expectedUid = account)
                 if (auth.currentUser?.uid == account) dismissReferralOnboarding()
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
@@ -1044,7 +1044,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         checkinMessage = null
         checkinJob = viewModelScope.launch {
             try {
-                val result = progression.dailyCheckIn(claim)
+                val result = progression.dailyCheckIn(user, claim)
                 if (gen != generation) return@launch
                 checkinAutomaticBackoff.succeeded()
                 fun number(key: String) = (result[key] as Number).toLong()
@@ -1134,7 +1134,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         progressionMessage = null
         progressionJob = viewModelScope.launch {
             try {
-                val result = progression.claim(board.window, mission)
+                val result = progression.claim(user, board.window, mission)
                 if (result.awarded) {
                     missionReward = mission
                     missionGrant = result

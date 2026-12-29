@@ -215,7 +215,7 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
                                     }
                                 }
                             }
-                            Page.Referrals -> ReferralScreen(referralCache)
+                            Page.Referrals -> vm.uid?.let { ReferralScreen(referralCache, it) }
                             Page.Leaderboard -> Unit
                             Page.Friends -> FriendsScreen(vm)
                             Page.PrivateRoom -> PrivateRoomScreen(vm)

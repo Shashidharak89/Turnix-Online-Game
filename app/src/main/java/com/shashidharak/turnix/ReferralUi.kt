@@ -24,8 +24,13 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
-internal suspend fun referralCall(name: String, args: Map<String, String> = emptyMap()): Map<*, *> =
-    FirebaseAccess.callable(name, args) as? Map<*, *> ?: error("Invalid referral response.")
+internal suspend fun referralCall(
+    name: String,
+    args: Map<String, String> = emptyMap(),
+    expectedUid: String,
+    retrySafe: Boolean = false,
+): Map<*, *> = FirebaseAccess.callable(name, args, expectedUid, retrySafe) as? Map<*, *>
+    ?: error("Invalid response from $name.")
 
 private suspend fun installReferral(context: Context): String? = withTimeoutOrNull(4_000) {
     suspendCancellableCoroutine { continuation ->
@@ -82,7 +87,7 @@ internal class ReferralCache {
 }
 
 @Composable
-internal fun ReferralScreen(cache: ReferralCache) {
+internal fun ReferralScreen(cache: ReferralCache, uid: String) {
     val context = LocalContext.current
     var request by remember { mutableIntStateOf(0) }
     var more by remember { mutableStateOf(false) }
@@ -95,9 +100,10 @@ internal fun ReferralScreen(cache: ReferralCache) {
         error = false
         errorMessage = "Could not refresh invitations. Check your connection."
         try {
-            if (cache.code.isBlank()) cache.code = referralCall("getReferralCode")["code"] as String
+            if (cache.code.isBlank()) cache.code = referralCall(
+                "getReferralCode", expectedUid = uid, retrySafe = true)["code"] as String
             val args = if (more) cache.next?.let { mapOf("after" to it) }.orEmpty() else emptyMap()
-            val data = referralCall("getReferralHistory", args)
+            val data = referralCall("getReferralHistory", args, expectedUid = uid, retrySafe = true)
             val rows = (data["rows"] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()
             cache.rows = if (more) (cache.rows + rows).distinctBy { it["id"] } else rows
             cache.summary = data

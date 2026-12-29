@@ -19,6 +19,12 @@ class FirebaseVerificationTest {
         assertTrue(!FirebaseAccess.hasGoogleProvider(listOf("password")))
     }
 
+    @Test fun userScopedCallableMustMatchTheResolvedFirebaseUid() {
+        assertTrue(FirebaseAccess.belongsToExpectedAccount("account-a", "account-a"))
+        assertTrue(!FirebaseAccess.belongsToExpectedAccount("account-b", "account-a"))
+        assertTrue(!FirebaseAccess.belongsToExpectedAccount(null, "account-a"))
+    }
+
     @Test fun callableAuthRejectionKeepsSessionAndIsNotMisidentifiedAsAppCheck() {
         val startup = StartupAuthenticationReducer().apply {
             resolve("authenticated-account")

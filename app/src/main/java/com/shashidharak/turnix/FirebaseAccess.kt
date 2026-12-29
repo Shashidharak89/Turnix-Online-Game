@@ -35,6 +35,8 @@ internal object FirebaseAccess {
     private const val REGION = "asia-southeast1"
 
     internal fun hasGoogleProvider(providerIds: Iterable<String>): Boolean = providerIds.any { it == "google.com" }
+    internal fun belongsToExpectedAccount(currentUid: String?, expectedUid: String?): Boolean =
+        currentUid != null && (expectedUid == null || currentUid == expectedUid)
 
     /** Bounded request helper. Retries are opt-in and must be restricted to idempotent reads. */
     internal suspend fun <T> requestResult(
@@ -114,22 +116,45 @@ internal object FirebaseAccess {
         return result
     }
 
-    suspend fun callable(name: String, data: Map<String, Any> = emptyMap()): Any? {
-        val user = FirebaseAuth.getInstance().currentUser
-            ?: throw FirebaseGateException(FirebaseGate.SIGN_IN_REQUIRED, "Firebase sign-in is required.")
-        if (!hasGoogleProvider(user.providerData.map { it.providerId })) {
-            throw FirebaseGateException(FirebaseGate.GOOGLE_PROVIDER, "Google sign-in is required.")
+    suspend fun callable(
+        name: String,
+        data: Map<String, Any> = emptyMap(),
+        expectedUid: String? = null,
+        retrySafe: Boolean = false,
+    ): Any? {
+        val callable = FirebaseFunctions.getInstance(REGION).getHttpsCallable(name)
+            .withTimeout(30, TimeUnit.SECONDS)
+        val attempts = if (retrySafe) 2 else 1
+        repeat(attempts) { index ->
+            val user = FirebaseAuth.getInstance().currentUser
+            if (user == null) throw FirebaseGateException(
+                FirebaseGate.SIGN_IN_REQUIRED, "Firebase sign-in is required.")
+            if (!belongsToExpectedAccount(user.uid, expectedUid)) throw FirebaseGateException(
+                FirebaseGate.SIGN_IN_REQUIRED, "The signed-in account changed before this request.")
+            if (!hasGoogleProvider(user.providerData.map { it.providerId })) throw FirebaseGateException(
+                FirebaseGate.GOOGLE_PROVIDER, "Google sign-in is required.")
+            try {
+                val response = callable.call(data).await().data
+                if (!belongsToExpectedAccount(FirebaseAuth.getInstance().currentUser?.uid, expectedUid)) {
+                    throw FirebaseGateException(FirebaseGate.SIGN_IN_REQUIRED,
+                        "The signed-in account changed while this request was running.")
+                }
+                return response
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                FirebaseDiagnostics.log("CloudFunctions", name, "callable", error,
+                    authReady = FirebaseAuth.getInstance().currentUser != null,
+                    region = REGION, stage = "sdk_managed_auth_app_check_callable_response")
+                val retryable = error is com.google.firebase.functions.FirebaseFunctionsException &&
+                    error.code in setOf(
+                        com.google.firebase.functions.FirebaseFunctionsException.Code.UNAVAILABLE,
+                        com.google.firebase.functions.FirebaseFunctionsException.Code.DEADLINE_EXCEEDED,
+                    )
+                if (!retrySafe || !retryable || index == attempts - 1) throw error
+                delay(250L)
+            }
         }
-        try {
-            return FirebaseFunctions.getInstance(REGION).getHttpsCallable(name)
-                .withTimeout(30, TimeUnit.SECONDS).call(data).await().data
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            FirebaseDiagnostics.log("CloudFunctions", name, "callable", error,
-                authReady = FirebaseAuth.getInstance().currentUser != null,
-                region = REGION, stage = "sdk_managed_auth_app_check_callable_response")
-            throw error
-        }
+        error("Callable retry loop ended without a response.")
     }
 }
