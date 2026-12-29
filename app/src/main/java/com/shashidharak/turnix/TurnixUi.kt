@@ -4,12 +4,16 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Image
@@ -255,15 +259,27 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
                     }
                 }
             }
-            if (menuOpen) Box(
-                Modifier.fillMaxSize().background(Color.Black.copy(alpha = .62f))
-                    .clickable(onClickLabel = "Close account menu") { menuOpen = false }
-            )
+            AnimatedVisibility(
+                visible = menuOpen,
+                enter = fadeIn(animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing)),
+                exit = fadeOut(animationSpec = tween(durationMillis = 150, easing = FastOutLinearInEasing))
+            ) {
+                Box(
+                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = .62f))
+                        .clickable(onClickLabel = "Close account menu") { menuOpen = false }
+                )
+            }
             AnimatedVisibility(
                 visible = menuOpen,
                 modifier = Modifier.align(Alignment.CenterEnd),
-                enter = slideInHorizontally { it },
-                exit = slideOutHorizontally { it }
+                enter = slideInHorizontally(
+                    animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+                    initialOffsetX = { it }
+                ),
+                exit = slideOutHorizontally(
+                    animationSpec = tween(durationMillis = 150, easing = FastOutLinearInEasing),
+                    targetOffsetX = { it }
+                )
             ) {
                 AccountMenu(vm.profile, accountNavigation, { menuOpen = false }, {
                     menuOpen = false
@@ -889,16 +905,17 @@ private fun About() {
 @Composable
 private fun AccountMenu(profile: Profile, enabled: Boolean, close: () -> Unit,
                         navigate: (Page) -> Unit, signOut: () -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
-        val panelWidth = minOf(maxWidth * .82f, 360.dp)
-        Surface(Modifier.width(panelWidth).fillMaxHeight(), color = Panel,
-            shape = RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
-            BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                val viewport = maxHeight
-                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-                    .heightIn(min = viewport).padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Surface(
+        Modifier.widthIn(max = 360.dp).fillMaxWidth(0.82f).fillMaxHeight(),
+        color = Panel,
+        shape = RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Line)
+    ) {
+        Column(
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                .verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Account", Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold)
                         IconButton(onClick = close) {
@@ -941,8 +958,6 @@ private fun AccountMenu(profile: Profile, enabled: Boolean, close: () -> Unit,
                     MenuRow("About Turnix", R.drawable.turnix_menu_4, enabled) { navigate(Page.About) }
                     Spacer(Modifier.weight(1f))
                     Action("Sign out", signOut, enabled, ButtonKind.Danger)
-                }
-            }
         }
     }
 }
