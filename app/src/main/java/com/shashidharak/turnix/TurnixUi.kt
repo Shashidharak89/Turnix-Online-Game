@@ -3,25 +3,19 @@ package com.shashidharak.turnix
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -30,17 +24,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -57,6 +54,7 @@ import androidx.credentials.exceptions.GetCredentialCancellationException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import java.text.DateFormat
 import java.util.Date
 import android.Manifest
@@ -83,7 +81,7 @@ internal val BannerBrush = Brush.linearGradient(listOf(Color(0xFF343063), Color(
 @Composable
 fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend () -> Unit) {
     val scope = rememberCoroutineScope()
-    var menuOpen by rememberSaveable { mutableStateOf(false) }
+    val sidebar = rememberSaveable(saver = SidebarController.Saver) { SidebarController() }
     var confirmLeave by rememberSaveable { mutableStateOf(false) }
     var loginBusy by remember { mutableStateOf(false) }
     var returnPage by rememberSaveable { mutableStateOf(Page.Home) }
@@ -116,7 +114,7 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
 
     fun back() {
         when {
-            menuOpen -> menuOpen = false
+            sidebar.isOpen -> sidebar.close()
             vm.busy -> Unit
             page == Page.Queue -> vm.cancelSearch()
             activeBattle -> confirmLeave = true
@@ -131,10 +129,10 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
     }
 
     LaunchedEffect(page) {
-        if (page == Page.Login || page == Page.Loading) menuOpen = false
+        if (page == Page.Login || page == Page.Loading) sidebar.close()
         if (page != Page.Online) confirmLeave = false
     }
-    BackHandler(menuOpen || page !in listOf(Page.Home, Page.Login, Page.Loading)) { back() }
+    SidebarBackHandler(sidebar, page, ::back)
 
     CompositionLocalProvider(
         LocalMotionEnabled provides motionEnabled,
@@ -151,7 +149,7 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
                 containerColor = Bg,
                 topBar = {
                     if (page != Page.Login && page != Page.Loading) {
-                        Header(page, battle, vm.selectedGame, vm.profile, ::back, { menuOpen = true }, vm.notificationUnread,
+                        Header(page, battle, vm.selectedGame, vm.profile, ::back, sidebar::open, vm.notificationUnread,
                             { navigate(Page.Notifications) }) {
                             if (!vm.busy) navigate(Page.Coins)
                         }
@@ -261,22 +259,22 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
                     }
                 }
             }
-            AccountDrawerOverlay(
-                visible = menuOpen,
-                motionEnabled = motionEnabled,
-                profile = vm.profile,
-                enabled = accountNavigation,
-                close = { menuOpen = false },
-                navigate = { target ->
-                    menuOpen = false
-                    navigate(target)
-                },
-                signOut = {
-                    menuOpen = false
-                    scope.launch { signOut() }
-                },
-                modifier = Modifier.align(Alignment.CenterEnd)
-            )
+            if (page != Page.Login && page != Page.Loading) {
+                AccountDrawerOverlay(
+                    sidebar = sidebar,
+                    motionEnabled = motionEnabled,
+                    profile = vm.profile,
+                    enabled = accountNavigation,
+                    navigate = { target ->
+                        sidebar.close()
+                        navigate(target)
+                    },
+                    signOut = {
+                        sidebar.close()
+                        scope.launch { signOut() }
+                    }
+                )
+            }
         }
         if (vm.referralOnboarding && vm.uid != null) {
             ReferralOnboarding(vm.referralBusy, vm.referralMessage, vm::applyReferral, vm::dismissReferralOnboarding)
@@ -890,6 +888,27 @@ private fun About() {
         fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
 }
 
+@Stable
+internal class SidebarController(initialOpen: Boolean = false) {
+    var isOpen by mutableStateOf(initialOpen)
+        private set
+
+    fun open() { isOpen = true }
+    fun close() { isOpen = false }
+
+    companion object {
+        val Saver: Saver<SidebarController, Boolean> = Saver(
+            save = { it.isOpen },
+            restore = { SidebarController(it) }
+        )
+    }
+}
+
+@Composable
+private fun SidebarBackHandler(sidebar: SidebarController, page: Page, onBack: () -> Unit) {
+    BackHandler(enabled = sidebar.isOpen || page !in listOf(Page.Home, Page.Login, Page.Loading), onBack = onBack)
+}
+
 private data class AccountNavItem(val label: String, val icon: Int? = null, val target: Page)
 
 private val AccountNavItems = listOf(
@@ -909,53 +928,103 @@ private val AccountNavItems = listOf(
     AccountNavItem("About Turnix", R.drawable.turnix_menu_4, Page.About),
 )
 
-private const val SIDEBAR_OPEN_MS = 165
-private const val SIDEBAR_CLOSE_MS = 135
+private val SidebarShape = RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp)
+private val SidebarRowShape = RoundedCornerShape(16.dp)
+internal val AccountNavItemCountForTest: Int get() = AccountNavItems.size
+private const val SIDEBAR_OPEN_MS = 130
+private const val SIDEBAR_CLOSE_MS = 115
 
 @Composable
-private fun BoxScope.AccountDrawerOverlay(
-    visible: Boolean,
+internal fun AccountDrawerOverlayForTest(
+    sidebar: SidebarController,
     motionEnabled: Boolean,
     profile: Profile,
     enabled: Boolean,
-    close: () -> Unit,
     navigate: (Page) -> Unit,
     signOut: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val drawerScroll = rememberScrollState()
-    val scrimEnter = if (motionEnabled) {
-        fadeIn(animationSpec = tween(durationMillis = SIDEBAR_OPEN_MS, easing = FastOutSlowInEasing))
-    } else EnterTransition.None
-    val scrimExit = if (motionEnabled) {
-        fadeOut(animationSpec = tween(durationMillis = SIDEBAR_CLOSE_MS, easing = FastOutLinearInEasing))
-    } else ExitTransition.None
-    val drawerEnter = if (motionEnabled) {
-        slideInHorizontally(
-            animationSpec = tween(durationMillis = SIDEBAR_OPEN_MS, easing = FastOutSlowInEasing),
-            initialOffsetX = { it }
-        )
-    } else EnterTransition.None
-    val drawerExit = if (motionEnabled) {
-        slideOutHorizontally(
-            animationSpec = tween(durationMillis = SIDEBAR_CLOSE_MS, easing = FastOutLinearInEasing),
-            targetOffsetX = { it }
-        )
-    } else ExitTransition.None
+) = AccountDrawerOverlay(sidebar, motionEnabled, profile, enabled, navigate, signOut)
 
-    AnimatedVisibility(visible = visible, enter = scrimEnter, exit = scrimExit) {
-        Box(
-            Modifier.fillMaxSize().background(Color.Black.copy(alpha = .62f))
-                .clickable(onClickLabel = "Close account menu", onClick = close)
-        )
+@Composable
+private fun AccountDrawerOverlay(
+    sidebar: SidebarController,
+    motionEnabled: Boolean,
+    profile: Profile,
+    enabled: Boolean,
+    navigate: (Page) -> Unit,
+    signOut: () -> Unit,
+) {
+    val isOpen = sidebar.isOpen
+    val progress = remember { Animatable(if (isOpen) 1f else 0f) }
+    var prepared by remember { mutableStateOf(isOpen) }
+    val drawerScroll = rememberScrollState()
+    val scrimActive by remember { derivedStateOf { sidebar.isOpen || progress.value > 0f } }
+
+    // Prepare the lightweight sidebar composition once after the home screen settles idle,
+    // so the very first tap requires zero composition, layout measurement, or icon decoding.
+    LaunchedEffect(Unit) {
+        if (!prepared) {
+            withFrameNanos { }
+            withFrameNanos { }
+            prepared = true
+        }
     }
-    AnimatedVisibility(
-        visible = visible,
-        modifier = modifier.align(Alignment.CenterEnd),
-        enter = drawerEnter,
-        exit = drawerExit
-    ) {
-        AccountMenu(profile, enabled, drawerScroll, close, navigate, signOut)
+
+    LaunchedEffect(isOpen, motionEnabled) {
+        if (isOpen) {
+            if (!prepared) prepared = true
+            if (motionEnabled) {
+                if (progress.value == 0f) progress.snapTo(0.08f)
+                progress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = SIDEBAR_OPEN_MS, easing = FastOutSlowInEasing)
+                )
+            } else {
+                progress.snapTo(1f)
+            }
+        } else {
+            if (motionEnabled && progress.value > 0f) {
+                progress.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = SIDEBAR_CLOSE_MS, easing = FastOutLinearInEasing)
+                )
+            } else {
+                progress.snapTo(0f)
+            }
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        if (scrimActive) {
+            Box(
+                Modifier.fillMaxSize()
+                    .drawBehind {
+                        val alpha = 0.62f * progress.value
+                        if (alpha > 0f) drawRect(Color.Black.copy(alpha = alpha))
+                    }
+                    .pointerInput(sidebar) {
+                        detectTapGestures { sidebar.close() }
+                    }
+            )
+        }
+        if (prepared || isOpen) {
+            Layout(
+                content = {
+                    AccountMenu(profile, enabled, drawerScroll, sidebar::close, navigate, signOut)
+                },
+                modifier = Modifier.fillMaxSize()
+            ) { measurables, constraints ->
+                val childConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+                val placeable = measurables[0].measure(childConstraints)
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    val p = progress.value
+                    if (p > 0f) {
+                        val baseX = (constraints.maxWidth - placeable.width).coerceAtLeast(0)
+                        val slideX = ((1f - p) * placeable.width).roundToInt()
+                        placeable.placeWithLayer(baseX + slideX, 0)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -968,51 +1037,69 @@ private fun AccountMenu(
     navigate: (Page) -> Unit,
     signOut: () -> Unit,
 ) {
-    Surface(
-        Modifier.widthIn(max = 360.dp).fillMaxWidth(0.82f).fillMaxHeight(),
-        color = Panel,
-        shape = RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Line)
+    Column(
+        Modifier.widthIn(max = 360.dp).fillMaxWidth(0.82f).fillMaxHeight()
+            .clip(SidebarShape)
+            .background(Panel)
+            .border(1.dp, Line, SidebarShape)
+            .statusBarsPadding().navigationBarsPadding()
+            .verticalScroll(scrollState).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Column(
-            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-                .verticalScroll(scrollState).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Account", Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                IconButton(onClick = close) {
-                    Box(Modifier.size(34.dp).clip(CircleShape).background(Line), contentAlignment = Alignment.Center) {
-                        Text("×", fontSize = 25.sp, modifier = Modifier.semantics { contentDescription = "Close account menu" })
-                    }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Account", Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            IconButton(onClick = close) {
+                Box(Modifier.size(34.dp).clip(CircleShape).background(Line), contentAlignment = Alignment.Center) {
+                    Text("×", fontSize = 25.sp, modifier = Modifier.semantics { contentDescription = "Close account menu" })
                 }
             }
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                AccountAvatar(profile, 86)
-                Text(profile.name, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
-                Text("Google account", color = Muted, fontSize = 12.sp)
-            }
-            Spacer(Modifier.height(4.dp))
-            CardBox(color = Tile, padding = 12) {
-                Row(verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Coin(38)
-                    Column {
-                        Text("Your balance", color = Muted, fontSize = 11.sp)
-                        Text(profile.coins?.let { "$it coins" } ?: "Balance unavailable", color = Gold, fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-            Spacer(Modifier.height(3.dp))
-            AccountNavItems.forEach { item ->
-                key(item.target) {
-                    MenuRow(item.label, item.icon, enabled) { navigate(item.target) }
-                }
-            }
-            Spacer(Modifier.weight(1f))
-            Action("Sign out", signOut, enabled, ButtonKind.Danger)
         }
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            AccountAvatar(profile, 86)
+            Text(profile.name, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
+            Text("Google account", color = Muted, fontSize = 12.sp)
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(
+            Modifier.fillMaxWidth().clip(SidebarRowShape).background(Tile)
+                .border(1.dp, Line.copy(alpha = 0.5f), SidebarRowShape).padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Coin(38)
+            Column {
+                Text("Your balance", color = Muted, fontSize = 11.sp)
+                Text(profile.coins?.let { "$it coins" } ?: "Balance unavailable", color = Gold, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        Spacer(Modifier.height(3.dp))
+        AccountNavItems.forEach { item ->
+            key(item.target) {
+                SidebarMenuRow(item.label, item.icon, enabled) { navigate(item.target) }
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        Action("Sign out", signOut, enabled, ButtonKind.Danger)
+    }
+}
+
+@Composable
+private fun SidebarMenuRow(label: String, icon: Int? = null, enabled: Boolean = true, action: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 50.dp)
+            .clip(SidebarRowShape)
+            .background(if (icon == null) Panel else Tile)
+            .border(1.dp, Line.copy(alpha = 0.45f), SidebarRowShape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = action)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (icon != null) Art(icon, Modifier.size(24.dp))
+        Text(label, Modifier.weight(1f), color = if (enabled) White else Muted,
+            fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text("›", color = Muted, fontSize = 20.sp)
     }
 }
 
