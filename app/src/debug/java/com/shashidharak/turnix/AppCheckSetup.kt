@@ -5,7 +5,13 @@ object AppCheckSetup {
     @Volatile private var installed = false
     @Synchronized fun install() {
         if (installed) return
-        FirebaseAppCheck.getInstance().installAppCheckProviderFactory(DebugAppCheckProviderFactory.getInstance())
-        installed = true
+        try {
+            FirebaseAppCheck.getInstance().installAppCheckProviderFactory(DebugAppCheckProviderFactory.getInstance())
+            installed = true
+            FirebaseDiagnostics.info("AppCheck", "installProvider", "debug_provider_installed", "asia-southeast1")
+        } catch (error: Exception) {
+            FirebaseDiagnostics.log("AppCheck", "installProvider", "providerFactory", error,
+                authReady = false, region = "asia-southeast1", stage = "provider_install")
+        }
     }
 }

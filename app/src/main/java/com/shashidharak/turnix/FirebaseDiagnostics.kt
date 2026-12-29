@@ -1,6 +1,7 @@
 package com.shashidharak.turnix
 
 import android.util.Log
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.database.DatabaseError
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -14,6 +15,13 @@ internal object FirebaseDiagnostics {
     private val apiKey = Regex("\\bAIza[A-Za-z0-9_-]{20,}\\b")
     private val longHex = Regex("\\b[0-9a-fA-F]{24,}\\b")
     private val bearer = Regex("(?i)Bearer\\s+\\S+")
+
+    fun info(service: String, operation: String, stage: String, region: String? = null) {
+        val project = runCatching { FirebaseApp.getInstance().options.projectId }.getOrNull() ?: "unavailable"
+        val variant = if (BuildConfig.DEBUG) "debug" else "release"
+        val location = region?.let { " region=$it" }.orEmpty()
+        Log.i(TAG, "service=$service operation=$operation project=$project variant=$variant$location stage=$stage")
+    }
 
     private fun rootCause(error: Throwable): Throwable {
         val causes = generateSequence(error) { it.cause }.take(8).toList()
@@ -29,6 +37,7 @@ internal object FirebaseDiagnostics {
         error: Any,
         authReady: Boolean,
         region: String? = null,
+        stage: String? = null,
     ) {
         val cause = (error as? Throwable)?.let(::rootCause) ?: error
         val code = when (cause) {
@@ -53,7 +62,10 @@ internal object FirebaseDiagnostics {
             .replace(Regex("\\s+"), " ")
             .take(240)
         val location = region?.let { " region=$it" }.orEmpty()
-        Log.w(TAG, "service=$service operation=$operation resource=$resource$location authReady=$authReady code=$code message=$safe")
+        val verificationStage = stage?.let { " stage=$it" }.orEmpty()
+        val project = runCatching { FirebaseApp.getInstance().options.projectId }.getOrNull() ?: "unavailable"
+        val variant = if (BuildConfig.DEBUG) "debug" else "release"
+        Log.w(TAG, "service=$service operation=$operation resource=$resource project=$project variant=$variant$location$verificationStage authReady=$authReady code=$code message=$safe")
     }
 
     fun userMessage(error: Throwable, fallback: String): String {
@@ -70,7 +82,10 @@ internal object FirebaseDiagnostics {
             is FirebaseAuthException -> cause.errorCode
             else -> ""
         }
-        return when (code) {
+        return messageForCode(code, fallback)
+    }
+
+    internal fun messageForCode(code: String, fallback: String): String = when (code) {
             "ERROR_USER_NOT_FOUND", "ERROR_INVALID_USER_TOKEN", "ERROR_USER_TOKEN_EXPIRED" ->
                 "Your sign-in session expired. Sign in again and retry."
             "UNAUTHENTICATED" -> "Turnix could not verify this server request. Your account remains signed in; check Google sign-in and app verification, then retry."
@@ -82,5 +97,4 @@ internal object FirebaseDiagnostics {
             "FAILED_PRECONDITION" -> "This action is not available in the current game or account state."
             else -> fallback
         }
-    }
 }

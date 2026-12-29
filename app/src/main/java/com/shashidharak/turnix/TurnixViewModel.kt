@@ -40,8 +40,10 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     var today by mutableStateOf(TurnixCalendar.date(System.currentTimeMillis())); private set
     var checkinBusy by mutableStateOf(false); private set
     var checkinError by mutableStateOf(false); private set
+    var checkinMessage by mutableStateOf<String?>(null); private set
     var progressionBusy by mutableStateOf(false); private set
     var progressionError by mutableStateOf(false); private set
+    var progressionMessage by mutableStateOf<String?>(null); private set
     var streakDays by mutableStateOf<Set<Long>>(emptySet()); private set
     var seasons by mutableStateOf<List<SeasonXp>>(emptyList()); private set
     var currentSeason by mutableStateOf<SeasonXp?>(null); private set
@@ -409,7 +411,8 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         initJob?.cancel(); identityJob?.cancel(); netJob?.cancel(); checkinJob?.cancel(); progressionJob?.cancel()
         stopListeners(); uid=user; busy=false
         referralOnboarding=false; referralMessage=null
-        checkin=Checkin(); checkinBusy=false; checkinError=false; progressionBusy=false; progressionError=false
+        checkin=Checkin(); checkinBusy=false; checkinError=false; checkinMessage=null
+        progressionBusy=false; progressionError=false; progressionMessage=null
         checkinReady=false; rewardedCheckinDay=-1; loginStreak=0; longestLoginStreak=0
         lastClockTime=0; seasons=emptyList(); missionBoard=null; missionReward=null; missionGrant=null; missionCache.clear()
         streakDays=emptySet(); currentSeason=null; selectedGame=GameKind.TicTacToe
@@ -1034,6 +1037,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         if (checkinBusy || page == Page.Loading || !onlineVisible) return
         checkinBusy = true
         checkinError = false
+        checkinMessage = null
         checkinJob = viewModelScope.launch {
             try {
                 val result = progression.dailyCheckIn(claim)
@@ -1065,7 +1069,8 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
                 if (gen == generation) {
                     FirebaseDiagnostics.log("Functions", if (claim) "claimDailyCheckIn" else "getDailyCheckIn", "callable", error, authReady = auth.currentUser != null, region = "asia-southeast1")
                     checkinError = true
-                    message = FirebaseDiagnostics.userMessage(error, "Daily check-in data could not be loaded. Check your connection and retry.")
+                    checkinMessage = FirebaseDiagnostics.userMessage(error,
+                        "Daily check-in data could not be loaded. Check your connection and retry.")
                 }
             }
             finally { if (gen == generation) checkinBusy = false }
@@ -1084,6 +1089,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         progressionJob?.cancel()
         progressionBusy = true
         progressionError = false
+        progressionMessage = null
         progressionJob = viewModelScope.launch {
             try {
                 if (lastClockTime == 0L) today = TurnixCalendar.date(progression.serverNow(user))
@@ -1106,7 +1112,8 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
             catch (error: Exception) {
                 FirebaseDiagnostics.log("Firebase", "loadProgression:${target.name}", "users/{authenticatedUid}/progression", error, authReady = auth.currentUser != null)
                 progressionError = true
-                message = FirebaseDiagnostics.userMessage(error, "Progression data could not be loaded. Check your connection and retry.")
+                progressionMessage = FirebaseDiagnostics.userMessage(error,
+                    "Progression data could not be loaded. Check your connection and retry.")
             }
             finally { progressionBusy = false }
         }
@@ -1118,6 +1125,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         val user = uid ?: return
         progressionBusy = true
         progressionError = false
+        progressionMessage = null
         progressionJob = viewModelScope.launch {
             try {
                 val result = progression.claim(board.window, mission)
@@ -1140,7 +1148,8 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
             catch (error: Exception) {
                 FirebaseDiagnostics.log("Functions", "claimMissionReward", "callable", error, authReady = auth.currentUser != null, region = "asia-southeast1")
                 progressionError = true
-                message = FirebaseDiagnostics.userMessage(error, "Mission reward could not be confirmed. Retry in a moment.")
+                progressionMessage = FirebaseDiagnostics.userMessage(error,
+                    "Mission reward could not be confirmed. Retry in a moment.")
             }
             finally { progressionBusy = false }
         }

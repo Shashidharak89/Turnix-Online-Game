@@ -18,6 +18,12 @@ internal class FirebaseGateException(
     cause: Throwable? = null,
 ) : Exception(message, cause)
 
+/** Shared ordering contract; optional callable verification never changes the signed-in session. */
+internal suspend fun verifyCallableGates(authenticate: suspend () -> Unit, attest: suspend () -> Unit) {
+    authenticate()
+    attest()
+}
+
 /** Bounded Firebase ID-token and App Check checks. A failure never signs out the Firebase user. */
 internal object FirebaseAccess {
     private const val TOKEN_TIMEOUT_MS = 10_000L
@@ -70,30 +76,55 @@ internal object FirebaseAccess {
         return result
     }
 
-    suspend fun requireAppCheckToken() {
-        val appCheck = FirebaseAppCheck.getInstance()
-        var failure: Exception? = null
-        for (forceRefresh in booleanArrayOf(false, true)) {
-            try {
-                val token = withOperationDeadline(TOKEN_TIMEOUT_MS, "Firebase App Check token") {
-                    appCheck.getAppCheckToken(forceRefresh).await().token
-                }
-                if (token.isNotBlank()) return
-                failure = IllegalStateException("App Check returned an empty token.")
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                failure = error
+    suspend fun requireAppCheckToken(operation: String = "callable") {
+        try {
+            // forceRefresh=false reuses a valid token and asks the installed provider to renew an
+            // expired token. Avoid a second forced Play Integrity attestation on every failure.
+            val token = withOperationDeadline(TOKEN_TIMEOUT_MS, "Firebase App Check token") {
+                FirebaseAppCheck.getInstance().getAppCheckToken(false).await().token
             }
+            check(token.isNotBlank()) { "Firebase App Check returned an empty token." }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            FirebaseDiagnostics.log("AppCheck", operation, "appCheckToken", error,
+                authReady = FirebaseAuth.getInstance().currentUser != null,
+                region = REGION, stage = "token_generation")
+            throw FirebaseGateException(FirebaseGate.APP_CHECK,
+                "Firebase App Check token generation failed for this installation.", error)
         }
-        throw FirebaseGateException(FirebaseGate.APP_CHECK,
-            "Firebase App Check could not verify this installation after one bounded refresh.", failure)
     }
 
     suspend fun callable(name: String, data: Map<String, Any> = emptyMap()): Any? {
-        requireGoogleSession()
-        requireAppCheckToken()
-        return FirebaseFunctions.getInstance(REGION).getHttpsCallable(name)
-            .withTimeout(30, TimeUnit.SECONDS).call(data).await().data
+        var stage = "id_token_validation"
+        try {
+            verifyCallableGates(
+                authenticate = { requireGoogleSession() },
+                attest = {
+                    stage = "app_check_token"
+                    requireAppCheckToken(name)
+                },
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (stage == "id_token_validation") {
+                FirebaseDiagnostics.log("FirebaseAuth", name, "callable", error,
+                    authReady = FirebaseAuth.getInstance().currentUser != null,
+                    region = REGION, stage = stage)
+            }
+            throw error
+        }
+        try {
+            return FirebaseFunctions.getInstance(REGION).getHttpsCallable(name)
+                .withTimeout(30, TimeUnit.SECONDS).call(data).await().data
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            FirebaseDiagnostics.log("CloudFunctions", name, "callable", error,
+                authReady = FirebaseAuth.getInstance().currentUser != null,
+                region = REGION, stage = "callable_response")
+            throw error
+        }
     }
 }

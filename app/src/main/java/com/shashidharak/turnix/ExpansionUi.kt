@@ -500,6 +500,7 @@ private fun SeaGrid(ships: Set<Int>, shots: Set<Int>, hits: Set<Int>, selected: 
 
 @Composable
 internal fun CheckinScreen(vm: TurnixViewModel, visitKey: Int, streak: () -> Unit) {
+    vm.checkinMessage?.let { Info("Check-in status", it) }
     if (!vm.checkinReady) {
         if (vm.checkinError) Action("Retry check-in status", vm::retryDailyStatus)
         else SkeletonScreen("checkin")
@@ -569,6 +570,8 @@ internal fun CheckinScreen(vm: TurnixViewModel, visitKey: Int, streak: () -> Uni
 
 @Composable
 internal fun StreakScreen(vm: TurnixViewModel, back: () -> Unit) {
+    vm.checkinMessage?.let { Info("Streak status", it) }
+    vm.progressionMessage?.let { Info("Streak history", it) }
     if (!vm.checkinReady) {
         if (vm.checkinError) Action("Retry streak status", vm::retryDailyStatus)
         else SkeletonScreen("streak")
@@ -613,6 +616,7 @@ internal fun StreakScreen(vm: TurnixViewModel, back: () -> Unit) {
 @Composable
 internal fun MissionsScreen(vm: TurnixViewModel) {
     val board = vm.missionBoard
+    vm.progressionMessage?.let { Info("Mission progress", it) }
     (board?.season ?: vm.currentSeason)?.let { SeasonBanner(it) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         MissionScope.entries.forEach { scope ->
@@ -704,6 +708,7 @@ private fun SeasonBanner(season: SeasonXp, animateMedal: Boolean = false, visitK
 
 @Composable
 internal fun SeasonScreen(vm: TurnixViewModel, visitKey: Int, navigate: (Page) -> Unit) {
+    vm.progressionMessage?.let { Info("Season data", it) }
     val current = TurnixCalendar.season(vm.today)
     if (vm.progressionBusy && vm.seasons.isEmpty()) SkeletonScreen("season")
     else if (vm.progressionError) Action("Retry season", vm::refreshProgression, kind = ButtonKind.Secondary)
@@ -727,6 +732,7 @@ internal fun SeasonScreen(vm: TurnixViewModel, visitKey: Int, navigate: (Page) -
 
 @Composable
 internal fun MedalArchive(vm: TurnixViewModel) {
+    vm.progressionMessage?.let { Info("Medal archive", it) }
     val current = TurnixCalendar.season(vm.today)
     val past = vm.seasons.filter { it.id < current }
     Text("Past quarters", fontSize = 20.sp, fontWeight = FontWeight.Bold)
