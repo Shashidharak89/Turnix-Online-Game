@@ -83,7 +83,7 @@ test('all six games pass callable matchmaking, moves, settlement and mirror repl
 test('cancellation, abandonment, authentication and request limits', {skip:!enabled}, async () => {
   const [a,b] = await players();
   await assert.rejects(createOnlineMatch.run({data:{game:'ticTacToe'}}),{code:'unauthenticated'});
-  await assert.rejects(createOnlineMatch.run({auth:actor(a).auth,data:{game:'ticTacToe'}}),{code:'unauthenticated'});
+  await assert.rejects(createOnlineMatch.run({auth:actor(a).auth,data:{game:'ticTacToe'}}),{code:'failed-precondition'});
   await call(createOnlineMatch,a,{game:'ticTacToe'});
   assert.equal((await call(cancelOnlineSearch,a)).state,'idle');
   assert.equal((await call(createOnlineMatch,b,{game:'ticTacToe'})).state,'waiting');

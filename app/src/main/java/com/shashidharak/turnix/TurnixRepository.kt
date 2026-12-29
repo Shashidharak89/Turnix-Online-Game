@@ -5,10 +5,9 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
-import com.google.firebase.functions.FirebaseFunctions
 import com.google.firebase.functions.FirebaseFunctionsException
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
 
 sealed interface SearchResult {
     data object Idle : SearchResult
@@ -21,34 +20,36 @@ class TurnixRepository(private val db: FirebaseFirestore) {
     private val serverTime get() = FieldValue.serverTimestamp()
 
     suspend fun ensureProfile(account: FirebaseUser) {
-        val claims = account.getIdToken(false).await().claims
-        val identity = mapOf(
-            "displayName" to (claims["name"] ?: "Player"),
-            "email" to (claims["email"] ?: ""),
-            "photoUrl" to (claims["picture"] ?: "")
-        )
         val ref = user(account.uid)
-        val cached = try { ref.get(com.google.firebase.firestore.Source.CACHE).await() }
-            catch (error: FirebaseFirestoreException) {
-                if (error.code != FirebaseFirestoreException.Code.UNAVAILABLE) throw error
-                null
-            }
-        if (cached?.exists() == true && identity.all { (key, value) -> cached.get(key) == value }) return
-        db.runTransaction { tx ->
+        if (withTimeout(12_000) { ref.get().await() }.exists()) return
+        val identity = identity(FirebaseAccess.requireGoogleSession(account).claims)
+        withTimeout(12_000) { db.runTransaction { tx ->
             val profile = tx.get(ref)
             if (!profile.exists()) {
                 tx.set(ref, identity + mapOf(
                     "uid" to account.uid, "role" to "user", "coins" to 0, "createdAt" to serverTime
                 ))
-            } else if (identity.any { (key, value) -> profile.get(key) != value }) {
-                tx.update(ref, identity)
             }
-        }.await()
+        }.await() }
     }
 
+    suspend fun syncProfileIdentity(account: FirebaseUser) {
+        val identity = identity(FirebaseAccess.requireGoogleSession(account).claims)
+        val ref = user(account.uid)
+        withTimeout(12_000) { db.runTransaction { tx ->
+            val profile = tx.get(ref)
+            if (profile.exists() && identity.any { (key, value) -> profile.get(key) != value }) tx.update(ref, identity)
+        }.await() }
+    }
+
+    private fun identity(claims: Map<String, Any>): Map<String, Any> = mapOf(
+        "displayName" to (claims["name"] as? String ?: "Player"),
+        "email" to (claims["email"] as? String ?: ""),
+        "photoUrl" to (claims["picture"] as? String ?: "")
+    )
+
     private suspend fun call(name: String, data: Map<String, Any> = emptyMap()): Map<*, *> = try {
-        functions.getHttpsCallable(name).withTimeout(35, TimeUnit.SECONDS)
-            .call(data).await().data as? Map<*, *> ?: error("Invalid server response.")
+        FirebaseAccess.callable(name, data) as? Map<*, *> ?: error("Invalid server response.")
     } catch (error: kotlinx.coroutines.CancellationException) {
         throw error
     } catch (error: Exception) {
@@ -69,15 +70,10 @@ class TurnixRepository(private val db: FirebaseFirestore) {
         else -> SearchResult.Idle
     }
 
-    private val functions by lazy { FirebaseFunctions.getInstance("asia-southeast1") }
-
     suspend fun move(id: String, index: Int, revision: Int) {
         val sequence = revision.toLong() + 1
         val result = try {
-            functions.getHttpsCallable("submitOnlineMove")
-                .withTimeout(35, TimeUnit.SECONDS)
-                .call(mapOf("matchId" to id, "sequence" to sequence, "action" to index))
-                .await()
+            FirebaseAccess.callable("submitOnlineMove", mapOf("matchId" to id, "sequence" to sequence, "action" to index))
         } catch (error: FirebaseFunctionsException) {
             FirebaseDiagnostics.log("Functions", "submitOnlineMove", "callable", error,
                 authReady = FirebaseAuth.getInstance().currentUser != null, region = "asia-southeast1")
@@ -85,7 +81,7 @@ class TurnixRepository(private val db: FirebaseFirestore) {
                 FirebaseFunctionsException.Code.UNAVAILABLE,
                 FirebaseFunctionsException.Code.DEADLINE_EXCEEDED ->
                     "Could not confirm the move. Check your connection and try again."
-                FirebaseFunctionsException.Code.UNAUTHENTICATED -> "Sign in again to submit a move."
+                FirebaseFunctionsException.Code.UNAUTHENTICATED -> "Turnix could not verify this request. Your account remains signed in; check app verification and retry."
                 FirebaseFunctionsException.Code.RESOURCE_EXHAUSTED -> "Too many requests. Wait a moment and try again."
                 FirebaseFunctionsException.Code.NOT_FOUND -> "The match is no longer available."
                 FirebaseFunctionsException.Code.FAILED_PRECONDITION,
@@ -96,7 +92,7 @@ class TurnixRepository(private val db: FirebaseFirestore) {
             }
             throw IllegalStateException(message, error)
         }
-        val acceptedSequence = ((result.data as? Map<*, *>)?.get("sequence") as? Number)?.toLong()
+        val acceptedSequence = ((result as? Map<*, *>)?.get("sequence") as? Number)?.toLong()
         check(acceptedSequence != null && acceptedSequence >= sequence) {
             "Turnix returned an unexpected move response. Check the board before retrying."
         }

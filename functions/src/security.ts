@@ -2,9 +2,13 @@ import {getFirestore, Timestamp} from 'firebase-admin/firestore';
 import {HttpsError, type CallableRequest} from 'firebase-functions/v2/https';
 
 export function verifiedCaller(req: Pick<CallableRequest, 'auth' | 'app'>): string {
-  if (!req.auth || !req.app || req.auth.token.firebase?.sign_in_provider !== 'google.com') {
-    throw new HttpsError('unauthenticated', 'Verified Google sign-in required');
-  }
+  if (!req.auth) throw new HttpsError('unauthenticated', 'Firebase sign-in required');
+  if (req.auth.token.firebase?.sign_in_provider !== 'google.com')
+    throw new HttpsError('permission-denied', 'Google sign-in required');
+  // enforceAppCheck rejects requests before callable execution in production. Keep this
+  // handler check explicit so emulator and non-enforced environments never conflate it
+  // with Firebase Authentication failure.
+  if (!req.app) throw new HttpsError('failed-precondition', 'Firebase App Check verification required');
   return req.auth.uid;
 }
 

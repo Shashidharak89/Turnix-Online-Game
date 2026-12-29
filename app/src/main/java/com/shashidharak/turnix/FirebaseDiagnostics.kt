@@ -17,7 +17,7 @@ internal object FirebaseDiagnostics {
 
     private fun rootCause(error: Throwable): Throwable {
         val causes = generateSequence(error) { it.cause }.take(8).toList()
-        return causes.firstOrNull {
+        return causes.firstOrNull { it is FirebaseGateException } ?: causes.firstOrNull {
             it is FirebaseFirestoreException || it is FirebaseFunctionsException || it is FirebaseAuthException
         } ?: causes.lastOrNull() ?: error
     }
@@ -32,6 +32,7 @@ internal object FirebaseDiagnostics {
     ) {
         val cause = (error as? Throwable)?.let(::rootCause) ?: error
         val code = when (cause) {
+            is FirebaseGateException -> cause.gate.name
             is FirebaseFirestoreException -> cause.code.name
             is FirebaseFunctionsException -> cause.code.name
             is FirebaseAuthException -> cause.errorCode
@@ -57,22 +58,24 @@ internal object FirebaseDiagnostics {
 
     fun userMessage(error: Throwable, fallback: String): String {
         val cause = rootCause(error)
+        if (cause is FirebaseGateException) return when (cause.gate) {
+            FirebaseGate.SIGN_IN_REQUIRED -> "Sign in with Google to continue."
+            FirebaseGate.TOKEN_UNAVAILABLE -> "Turnix could not verify your sign-in right now. Your account remains signed in; check your connection and retry."
+            FirebaseGate.GOOGLE_PROVIDER -> "This account is not using Google sign-in. Choose a Google account and retry."
+            FirebaseGate.APP_CHECK -> "Turnix could not verify this app request. Your account remains signed in; retry from an authorized build."
+        }
         val code = when (cause) {
             is FirebaseFirestoreException -> cause.code.name
             is FirebaseFunctionsException -> cause.code.name
             is FirebaseAuthException -> cause.errorCode
             else -> ""
         }
-        val detail = cause.message.orEmpty()
-        if (code == "UNAUTHENTICATED" &&
-            (detail.contains("app check", ignoreCase = true) || detail.contains("attestation", ignoreCase = true))) {
-            return "Turnix could not verify this app. Install a Play-recognized release or use an authorized test build."
-        }
         return when (code) {
-            "UNAUTHENTICATED", "ERROR_USER_NOT_FOUND", "ERROR_INVALID_USER_TOKEN" ->
+            "ERROR_USER_NOT_FOUND", "ERROR_INVALID_USER_TOKEN", "ERROR_USER_TOKEN_EXPIRED" ->
                 "Your sign-in session expired. Sign in again and retry."
+            "UNAUTHENTICATED" -> "Turnix could not verify this server request. Your account remains signed in; check Google sign-in and app verification, then retry."
             "PERMISSION_DENIED" ->
-                "Turnix could not authorize this request. Confirm you are signed in with Google and retry."
+                "Turnix denied access to this data. Confirm you are signed in with the correct Google account and retry."
             "UNAVAILABLE", "DEADLINE_EXCEEDED", "INTERNAL" ->
                 "Turnix is temporarily unreachable. Check your connection and retry."
             "RESOURCE_EXHAUSTED" -> "Turnix is receiving too many requests. Wait a moment and retry."

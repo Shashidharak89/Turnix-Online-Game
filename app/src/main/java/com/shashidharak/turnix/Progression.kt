@@ -61,8 +61,6 @@ data class MissionBoard(val window: MissionWindow, val missions: List<Mission>, 
 class ProgressionRepository(private val db: FirebaseFirestore) {
     private fun user(uid: String) = db.collection("users").document(uid)
     private val archived = mutableMapOf<String, String>()
-    private val functions by lazy { com.google.firebase.functions.FirebaseFunctions.getInstance("asia-southeast1") }
-
     private val stamp get() = FieldValue.serverTimestamp()
     suspend fun serverNow(uid: String): Long = withTimeoutOrNull(12_000) {
         val clock = user(uid).collection("clock").document("now")
@@ -72,9 +70,7 @@ class ProgressionRepository(private val db: FirebaseFirestore) {
 
     suspend fun dailyCheckIn(claim: Boolean): Map<*, *> {
         val name = if (claim) "claimDailyCheckIn" else "getDailyCheckIn"
-        return com.google.firebase.functions.FirebaseFunctions.getInstance("asia-southeast1")
-            .getHttpsCallable(name).withTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
-            .call().await().data as? Map<*, *> ?: error("Invalid check-in response.")
+        return FirebaseAccess.callable(name) as? Map<*, *> ?: error("Invalid check-in response.")
     }
 
     suspend fun streakDays(uid: String, today: Long): Set<Long> = coroutineScope {
@@ -96,7 +92,7 @@ class ProgressionRepository(private val db: FirebaseFirestore) {
     suspend fun seasons(uid: String, today: LocalDate): List<SeasonXp> {
         val id = TurnixCalendar.season(today)
         if (archived[uid] != id) {
-            functions.getHttpsCallable("refreshSeasonArchive").call().await()
+            FirebaseAccess.callable("refreshSeasonArchive")
             archived[uid] = id
         }
         return user(uid).collection("seasons").get(Source.DEFAULT).await().documents.map {
@@ -142,9 +138,9 @@ class ProgressionRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun claim(window: MissionWindow, mission: Mission): MissionGrant {
-        val result = functions.getHttpsCallable("claimMissionReward")
-            .call(mapOf("scope" to window.scope.key, "windowId" to window.id, "index" to mission.index))
-            .await().data as? Map<*, *> ?: error("Invalid mission response.")
+        val result = FirebaseAccess.callable("claimMissionReward",
+            mapOf("scope" to window.scope.key, "windowId" to window.id, "index" to mission.index))
+            as? Map<*, *> ?: error("Invalid mission response.")
         val seasonId = result["season"] as? String
         val xp = (result["seasonalXp"] as? Number)?.toInt()
         return MissionGrant(result["awarded"] == true,

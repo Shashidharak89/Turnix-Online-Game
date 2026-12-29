@@ -316,7 +316,7 @@ private fun Header(page: Page, battle: Battle?, game: GameKind, profile: Profile
                 Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Coin(22)
-                    Text(profile.coins.toString(), color = Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    Text(profile.coins?.toString() ?: "—", color = Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                         maxLines = 1)
                 }
             }
@@ -637,13 +637,13 @@ internal fun Result(title: String, board: List<String>, line: List<Int>, reward:
 }
 
 @Composable
-private fun Wallet(coins: Long, cached: Boolean, busy: Boolean, visitKey: Int, find: () -> Unit, history: () -> Unit, checkin: () -> Unit) {
+private fun Wallet(coins: Long?, cached: Boolean, busy: Boolean, visitKey: Int, find: () -> Unit, history: () -> Unit, checkin: () -> Unit) {
     Column(Modifier.fillMaxWidth().depthSurface(Color(0xFF302A51), 22.dp)
         .padding(vertical = 19.dp, horizontal = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         MotionIcon(TurnixIcon.Coin, Modifier.size(66.dp), mode = PlaybackMode.ONCE_PER_VISIT, visitKey = visitKey)
         Text(if (cached) "Last synced balance" else "Available balance", color = Muted, fontSize = 13.sp)
-        Text(coins.toString(), color = Gold, fontSize = 48.sp, fontWeight = FontWeight.Black)
+        Text(coins?.toString() ?: "—", color = Gold, fontSize = 48.sp, fontWeight = FontWeight.Black)
         Text("Virtual coins", color = Muted, fontSize = 12.sp)
     }
     Text("Earn coins", fontSize = 21.sp, fontWeight = FontWeight.Bold)
@@ -668,7 +668,7 @@ private fun History(vm: TurnixViewModel) {
         Text(if (vm.profileCached) "Last synced balance" else "Coin balance", color = Muted, fontSize = 13.sp)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             Coin(32)
-            Text(vm.profile.coins.toString(), color = Gold, fontWeight = FontWeight.ExtraBold, fontSize = 32.sp)
+            Text(vm.profile.coins?.toString() ?: "—", color = Gold, fontWeight = FontWeight.ExtraBold, fontSize = 32.sp)
         }
     }
     Text("Recent transactions", fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -726,7 +726,7 @@ private fun ProfileScreen(profile: Profile, streak: Int, navigate: (Page) -> Uni
     MenuRow("Login streak · $streak days") { navigate(Page.Streak) }
     Info("Email", profile.email.ifBlank { "Email unavailable" })
     Info("Account role", profile.role.replaceFirstChar { it.titlecase() })
-    Info("Coin balance", "${profile.coins} coins")
+    Info("Coin balance", profile.coins?.let { "$it coins" } ?: "Unavailable")
 }
 
 @Composable
@@ -814,7 +814,7 @@ private fun AccountMenu(profile: Profile, enabled: Boolean, close: () -> Unit,
                             Coin(38)
                             Column {
                                 Text("Your balance", color = Muted, fontSize = 11.sp)
-                                Text("${profile.coins} coins", color = Gold, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                                Text(profile.coins?.let { "$it coins" } ?: "Balance unavailable", color = Gold, fontSize = 21.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }

@@ -9,10 +9,10 @@ test('server day rolls over at midnight IST and ignores request timestamps and t
   assert.equal(checkInDay(before + 1000), checkInDay(before) + 1);
   const auth = {uid:'real', token:{firebase:{sign_in_provider:'google.com'}}};
   assert.equal(checkInUser({auth, app:{}, data:{uid:'forged', now:0, amount:1000}}), 'real');
-  assert.throws(() => checkInUser({auth}), {code:'unauthenticated'});
+  assert.throws(() => checkInUser({auth}), {code:'failed-precondition'});
   assert.throws(() => checkInUser({app:{}}), {code:'unauthenticated'});
   assert.throws(() => checkInUser({app:{},auth:{...auth,token:{firebase:{sign_in_provider:'anonymous'}}}}),
-    {code:'unauthenticated'});
+    {code:'permission-denied'});
 });
 
 test('all seven rewards total 31 and rollover preserves streak; gaps preserve the record', () => {

@@ -17,19 +17,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.android.installreferrer.api.InstallReferrerClient
 import com.android.installreferrer.api.InstallReferrerStateListener
-import com.google.firebase.functions.FirebaseFunctions
 import com.google.firebase.functions.FirebaseFunctionsException
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
 internal suspend fun referralCall(name: String, args: Map<String, String> = emptyMap()): Map<*, *> =
-    FirebaseFunctions.getInstance("asia-southeast1").getHttpsCallable(name)
-        .withTimeout(20, TimeUnit.SECONDS).call(args).await().data as Map<*, *>
+    FirebaseAccess.callable(name, args) as? Map<*, *> ?: error("Invalid referral response.")
 
 private suspend fun installReferral(context: Context): String? = withTimeoutOrNull(4_000) {
     suspendCancellableCoroutine { continuation ->

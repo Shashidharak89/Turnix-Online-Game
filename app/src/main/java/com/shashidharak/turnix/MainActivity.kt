@@ -21,7 +21,6 @@ class MainActivity : ComponentActivity() {
     private val vm: TurnixViewModel by viewModels()
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        AppCheckSetup.install()
         enableEdgeToEdge()
         setContent {
             TurnixApp(vm, signIn = ::googleLogin, signOut = ::googleLogout)
@@ -57,6 +56,16 @@ class MainActivity : ComponentActivity() {
         }
         val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
         FirebaseAuth.getInstance().signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+        try {
+            FirebaseAccess.requireGoogleSession()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            FirebaseDiagnostics.log("FirebaseAuth", "verifyGoogleSession", "currentSession", error,
+                authReady = FirebaseAuth.getInstance().currentUser != null)
+            vm.showMessage(FirebaseDiagnostics.userMessage(error,
+                "Google sign-in completed, but Turnix could not verify the Firebase session yet. Your account remains signed in; retry when connected."))
+        }
         vm.offerReferralOnboarding()
     }
 

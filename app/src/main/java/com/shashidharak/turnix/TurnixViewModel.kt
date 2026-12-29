@@ -94,11 +94,13 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     private var matchId: String? = null
     private var botJob: Job? = null
     private var initJob: Job? = null
+    private var identityJob: Job? = null
+    private var profileInitializationFinished = false
     private var netJob: Job? = null
     private var generation = 0
     private val authListener = FirebaseAuth.AuthStateListener { a ->
         val newUid = a.currentUser?.uid
-        if (newUid != uid || page == Page.Loading) initAccount(newUid)
+        if (newUid != uid) initAccount(newUid)
     }
     init { auth.addAuthStateListener(authListener) }
     fun showMessage(s: String) { message=s }
@@ -113,80 +115,91 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     private fun initAccount(user: String?) {
         generation++
         val gen=generation
-        initJob?.cancel(); netJob?.cancel(); checkinJob?.cancel(); progressionJob?.cancel()
+        initJob?.cancel(); identityJob?.cancel(); netJob?.cancel(); checkinJob?.cancel(); progressionJob?.cancel()
         stopListeners(); uid=user; busy=false
         referralOnboarding=false; referralMessage=null
         checkin=Checkin(); checkinBusy=false; checkinError=false; progressionBusy=false; progressionError=false
         checkinReady=false; rewardedCheckinDay=-1; loginStreak=0; longestLoginStreak=0
         lastClockTime=0; seasons=emptyList(); missionBoard=null; missionReward=null; missionGrant=null; missionCache.clear()
         streakDays=emptySet(); currentSeason=null; selectedGame=GameKind.TicTacToe
-        profile=Profile(); history=emptyList(); historyLoading=false; match=null; waitingUntil=null; message=null
+        profile=Profile(); profileInitializationFinished=false; history=emptyList(); historyLoading=false; match=null; waitingUntil=null; message=null
         accountError=false; historyError=false; matchError=false; profileCached=false
         page=if(user==null) Page.Login else Page.Loading
         if(user==null)return
+        profileListener = db.collection("users").document(user)
+            .addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
+                if (gen != generation || uid != user) return@addSnapshotListener
+                if (error != null) {
+                    FirebaseDiagnostics.log("Firestore", "listenProfile", "users/{authenticatedUid}", error,
+                        authReady = auth.currentUser != null)
+                    accountError = true
+                    if (profile.coins == null) message = FirebaseDiagnostics.userMessage(
+                        error, "Profile and wallet are temporarily unavailable. Retry when connected.")
+                    return@addSnapshotListener
+                }
+                if (snap == null || !snap.exists()) {
+                    if (snap?.metadata?.isFromCache == true || !profileInitializationFinished) return@addSnapshotListener
+                    accountError = true
+                    message = "Your profile could not be loaded. Retry when connected."
+                    return@addSnapshotListener
+                }
+                if (snap.metadata.hasPendingWrites()) return@addSnapshotListener
+                profile = Profile(
+                    snap.getString("displayName").orEmpty(), snap.getString("email").orEmpty(),
+                    snap.getString("role").orEmpty(), snap.getLong("coins"), snap.getString("photoUrl").orEmpty()
+                )
+                val observedCheckin = Checkin.read(snap)
+                if (observedCheckin.day >= checkin.day) checkin = observedCheckin
+                loginStreak = snap.getLong("loginStreak")?.toInt() ?: checkin.effective(today.toEpochDay())
+                longestLoginStreak = snap.getLong("longestLoginStreak")?.toInt() ?: checkin.longest
+                if (lastClockTime == 0L && bootCount >= 0 && prefs.getInt("daily_boot_$user", -2) == bootCount) {
+                    val anchor = prefs.getLong("daily_time_$user", 0)
+                    val elapsed = prefs.getLong("daily_elapsed_$user", -1)
+                    val current = android.os.SystemClock.elapsedRealtime()
+                    if (anchor > 0 && elapsed in 0..current &&
+                        TurnixCalendar.date(anchor) == TurnixCalendar.date(anchor + current - elapsed) &&
+                        snap.getLong("lastEligibleLoginDay") == TurnixCalendar.date(anchor).toEpochDay()) {
+                        lastClockTime = anchor
+                        lastClockElapsed = elapsed
+                        today = TurnixCalendar.date(anchor)
+                        checkinReady = true
+                    }
+                }
+                val reconnected = profileCached && !snap.metadata.isFromCache
+                profileCached = snap.metadata.isFromCache
+                accountError = false
+                if (page == Page.Loading) {
+                    page = Page.Home
+                    watchSession(user, gen)
+                }
+                if (reconnected || (!profileCached && lastClockTime == 0L && !checkinError)) onForeground()
+            }
+
         initJob=viewModelScope.launch {
             try {
-                val account = auth.currentUser ?: return@launch
-                try {
-                    repository.ensureProfile(account)
-                } catch (error: FirebaseFirestoreException) {
-                    if (error.code != FirebaseFirestoreException.Code.UNAVAILABLE) throw error
-                    val cached = db.collection("users").document(user)
-                        .get(com.google.firebase.firestore.Source.CACHE).await()
-                    if (!cached.exists()) throw error
-                }
-                if(gen!=generation)return@launch
-                profileListener = db.collection("users").document(user)
-                    .addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
-                        if (gen != generation) return@addSnapshotListener
-                        if (error != null || snap?.exists() != true) {
-                            if (snap?.metadata?.isFromCache == true) return@addSnapshotListener
-                            error?.let { FirebaseDiagnostics.log("Firestore", "listenProfile", "users/{authenticatedUid}", it, authReady = auth.currentUser != null) }
-                            accountError = true
-                            profileCached = true
-                            message = error?.let { FirebaseDiagnostics.userMessage(it, "Profile unavailable. Check your connection and retry.") }
-                                ?: "Your profile is not available yet. Retry after reconnecting."
-                            return@addSnapshotListener
-                        }
-                        if (snap.metadata.hasPendingWrites()) return@addSnapshotListener
-                        profile = Profile(
-                            snap.getString("displayName").orEmpty(),
-                            snap.getString("email").orEmpty(),
-                            snap.getString("role").orEmpty(),
-                            snap.getLong("coins") ?: 0, snap.getString("photoUrl").orEmpty()
-                        )
-                        val observedCheckin = Checkin.read(snap)
-                        if (observedCheckin.day >= checkin.day) checkin = observedCheckin
-                        loginStreak = snap.getLong("loginStreak")?.toInt() ?: checkin.effective(today.toEpochDay())
-                        longestLoginStreak = snap.getLong("longestLoginStreak")?.toInt() ?: checkin.longest
-                        if (lastClockTime == 0L && bootCount >= 0 && prefs.getInt("daily_boot_$user", -2) == bootCount) {
-                            val anchor = prefs.getLong("daily_time_$user", 0)
-                            val elapsed = prefs.getLong("daily_elapsed_$user", -1)
-                            val current = android.os.SystemClock.elapsedRealtime()
-                            if (anchor > 0 && elapsed in 0..current &&
-                                TurnixCalendar.date(anchor) == TurnixCalendar.date(anchor + current - elapsed) &&
-                                snap.getLong("lastEligibleLoginDay") == TurnixCalendar.date(anchor).toEpochDay()) {
-                                lastClockTime = anchor
-                                lastClockElapsed = elapsed
-                                today = TurnixCalendar.date(anchor)
-                                checkinReady = true
-                            }
-                        }
-                        val reconnected = profileCached && !snap.metadata.isFromCache
-                        profileCached = snap.metadata.isFromCache
-                        if (page == Page.Loading) {
-                            page = Page.Home
-                            watchSession(user, gen)
-                        }
-                        if (reconnected || (!profileCached && lastClockTime == 0L && !checkinError)) onForeground()
+                val account = auth.currentUser?.takeIf { it.uid == user }
+                    ?: throw FirebaseGateException(FirebaseGate.SIGN_IN_REQUIRED, "Firebase sign-in is required.")
+                repository.ensureProfile(account)
+                if (gen != generation || auth.currentUser?.uid != user) return@launch
+                profileInitializationFinished = true
+                identityJob = viewModelScope.launch {
+                    try { repository.syncProfileIdentity(account) }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (error: Exception) {
+                        FirebaseDiagnostics.log("Firestore", "syncProfileIdentity", "users/{authenticatedUid}", error,
+                            authReady = auth.currentUser != null)
                     }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (gen == generation) {
+                    profileInitializationFinished = true
                     FirebaseDiagnostics.log("Firestore", "ensureProfile", "users/{authenticatedUid}", e, authReady = auth.currentUser != null)
-                    accountError = true
-                    message = FirebaseDiagnostics.userMessage(e, actionError(e))
+                    if (profile.coins == null) {
+                        accountError = true
+                        message = FirebaseDiagnostics.userMessage(e, "Profile and wallet are temporarily unavailable. Retry when connected.")
+                    }
                 }
             }
         }
