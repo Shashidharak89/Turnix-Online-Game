@@ -3,14 +3,23 @@ package com.shashidharak.turnix
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,9 +40,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -264,6 +281,7 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
                     sidebar = sidebar,
                     motionEnabled = motionEnabled,
                     profile = vm.profile,
+                    currentPage = page,
                     enabled = accountNavigation,
                     navigate = { target ->
                         sidebar.close()
@@ -909,30 +927,87 @@ private fun SidebarBackHandler(sidebar: SidebarController, page: Page, onBack: (
     BackHandler(enabled = sidebar.isOpen || page !in listOf(Page.Home, Page.Login, Page.Loading), onBack = onBack)
 }
 
-private data class AccountNavItem(val label: String, val icon: Int? = null, val target: Page)
+private enum class SidebarGlyph {
+    Profile, History, Checkin, Missions, Settings,
+    Season, Referrals, Leaderboard, Friends, PrivateRoom, Challenges, Notifications, About, SignOut
+}
 
-private val AccountNavItems = listOf(
-    AccountNavItem("My profile", R.drawable.turnix_menu_0, Page.Profile),
-    AccountNavItem("My coins", R.drawable.turnix_menu_1, Page.Coins),
-    AccountNavItem("Transaction history", R.drawable.turnix_menu_2, Page.History),
-    AccountNavItem("Daily check-in", R.drawable.turnix_coin, Page.Checkin),
-    AccountNavItem("Missions", R.drawable.turnix_history_tab, Page.Missions),
-    AccountNavItem("Season & Medals", R.drawable.turnix_medal_gold, Page.Season),
-    AccountNavItem("Settings", R.drawable.turnix_menu_3, Page.Settings),
-    AccountNavItem("Refer & Earn", null, Page.Referrals),
-    AccountNavItem("Leaderboard", null, Page.Leaderboard),
-    AccountNavItem("Friends", null, Page.Friends),
-    AccountNavItem("Private battle room", null, Page.PrivateRoom),
-    AccountNavItem("Challenges", null, Page.Challenges),
-    AccountNavItem("Notifications", null, Page.Notifications),
-    AccountNavItem("About Turnix", R.drawable.turnix_menu_4, Page.About),
+private data class AccountNavItem(val label: String, val glyph: SidebarGlyph, val target: Page)
+
+private val PrimarySidebarItems = listOf(
+    AccountNavItem("My profile", SidebarGlyph.Profile, Page.Profile),
+    AccountNavItem("Transaction history", SidebarGlyph.History, Page.History),
+    AccountNavItem("Daily check-in", SidebarGlyph.Checkin, Page.Checkin),
+    AccountNavItem("Missions", SidebarGlyph.Missions, Page.Missions),
+    AccountNavItem("Settings", SidebarGlyph.Settings, Page.Settings),
 )
 
-private val SidebarShape = RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp)
-private val SidebarRowShape = RoundedCornerShape(16.dp)
-internal val AccountNavItemCountForTest: Int get() = AccountNavItems.size
+private val SecondarySidebarItems = listOf(
+    AccountNavItem("Season & Medals", SidebarGlyph.Season, Page.Season),
+    AccountNavItem("Refer & Earn", SidebarGlyph.Referrals, Page.Referrals),
+    AccountNavItem("Leaderboard", SidebarGlyph.Leaderboard, Page.Leaderboard),
+    AccountNavItem("Friends", SidebarGlyph.Friends, Page.Friends),
+    AccountNavItem("Private battle room", SidebarGlyph.PrivateRoom, Page.PrivateRoom),
+    AccountNavItem("Challenges", SidebarGlyph.Challenges, Page.Challenges),
+    AccountNavItem("Notifications", SidebarGlyph.Notifications, Page.Notifications),
+    AccountNavItem("About Turnix", SidebarGlyph.About, Page.About),
+)
+
+private data class SidebarPalette(
+    val background: Color,
+    val primaryText: Color,
+    val secondaryText: Color,
+    val mutedText: Color,
+    val iconTint: Color,
+    val coinBalance: Color,
+    val divider: Color,
+    val walletCard: Color,
+    val selectedSurface: Color,
+    val dangerBg: Color,
+    val dangerText: Color,
+)
+
+private val DarkSidebarPalette = SidebarPalette(
+    background = Color(0xFF211C38),
+    primaryText = Color(0xFFF5F2FF),
+    secondaryText = Color(0xFFBDB6D3),
+    mutedText = Color(0xFFA69DBE),
+    iconTint = Color(0xFFB69AFF),
+    coinBalance = Color(0xFFFFD66B),
+    divider = Color(0xFF39334E),
+    walletCard = Color(0xFF302740),
+    selectedSurface = Color(0xFF362C59),
+    dangerBg = Color(0xFF432A38),
+    dangerText = Color(0xFFFCA5A5),
+)
+
+private val LightSidebarPalette = SidebarPalette(
+    background = Color(0xFFF7F5FC),
+    primaryText = Color(0xFF1A1530),
+    secondaryText = Color(0xFF4A4266),
+    mutedText = Color(0xFF5E5578),
+    iconTint = Color(0xFF5E3FD1),
+    coinBalance = Color(0xFF8A5A00),
+    divider = Color(0xFFDDD6EC),
+    walletCard = Color(0xFFECE7F8),
+    selectedSurface = Color(0xFFE1D9F5),
+    dangerBg = Color(0xFFFCE8E6),
+    dangerText = Color(0xFFB3261E),
+)
+
+private fun formatCoinBalance(coins: Long?): String = when (coins) {
+    null -> "Balance unavailable"
+    1L -> "1 coin"
+    else -> "$coins coins"
+}
+
+private val SidebarShape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp)
+private val SidebarRowShape = RoundedCornerShape(12.dp)
+private val SidebarWalletShape = RoundedCornerShape(14.dp)
+internal val AccountNavItemCountForTest: Int get() = PrimarySidebarItems.size + SecondarySidebarItems.size
 private const val SIDEBAR_OPEN_MS = 130
 private const val SIDEBAR_CLOSE_MS = 115
+private const val SIDEBAR_EXPAND_MS = 125
 
 @Composable
 internal fun AccountDrawerOverlayForTest(
@@ -942,13 +1017,15 @@ internal fun AccountDrawerOverlayForTest(
     enabled: Boolean,
     navigate: (Page) -> Unit,
     signOut: () -> Unit,
-) = AccountDrawerOverlay(sidebar, motionEnabled, profile, enabled, navigate, signOut)
+    currentPage: Page = Page.Home,
+) = AccountDrawerOverlay(sidebar, motionEnabled, profile, currentPage, enabled, navigate, signOut)
 
 @Composable
 private fun AccountDrawerOverlay(
     sidebar: SidebarController,
     motionEnabled: Boolean,
     profile: Profile,
+    currentPage: Page,
     enabled: Boolean,
     navigate: (Page) -> Unit,
     signOut: () -> Unit,
@@ -998,7 +1075,7 @@ private fun AccountDrawerOverlay(
             Box(
                 Modifier.fillMaxSize()
                     .drawBehind {
-                        val alpha = 0.62f * progress.value
+                        val alpha = 0.60f * progress.value
                         if (alpha > 0f) drawRect(Color.Black.copy(alpha = alpha))
                     }
                     .pointerInput(sidebar) {
@@ -1009,7 +1086,7 @@ private fun AccountDrawerOverlay(
         if (prepared || isOpen) {
             Layout(
                 content = {
-                    AccountMenu(profile, enabled, drawerScroll, sidebar::close, navigate, signOut)
+                    AccountMenu(profile, currentPage, enabled, motionEnabled, drawerScroll, sidebar::close, navigate, signOut)
                 },
                 modifier = Modifier.fillMaxSize()
             ) { measurables, constraints ->
@@ -1031,75 +1108,412 @@ private fun AccountDrawerOverlay(
 @Composable
 private fun AccountMenu(
     profile: Profile,
+    currentPage: Page,
     enabled: Boolean,
+    motionEnabled: Boolean,
     scrollState: androidx.compose.foundation.ScrollState,
     close: () -> Unit,
     navigate: (Page) -> Unit,
     signOut: () -> Unit,
 ) {
-    Column(
-        Modifier.widthIn(max = 360.dp).fillMaxWidth(0.82f).fillMaxHeight()
-            .clip(SidebarShape)
-            .background(Panel)
-            .border(1.dp, Line, SidebarShape)
-            .statusBarsPadding().navigationBarsPadding()
-            .verticalScroll(scrollState).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Account", Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            IconButton(onClick = close) {
-                Box(Modifier.size(34.dp).clip(CircleShape).background(Line), contentAlignment = Alignment.Center) {
-                    Text("×", fontSize = 25.sp, modifier = Modifier.semantics { contentDescription = "Close account menu" })
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val colors = if (isDark) DarkSidebarPalette else LightSidebarPalette
+    var moreExpanded by rememberSaveable { mutableStateOf(false) }
+    val chevronAngle by animateFloatAsState(
+        targetValue = if (moreExpanded) 180f else 0f,
+        animationSpec = if (motionEnabled) tween(SIDEBAR_EXPAND_MS, easing = FastOutSlowInEasing) else tween(0),
+        label = "MoreFeaturesChevron"
+    )
+
+    CompositionLocalProvider(LocalContentColor provides colors.primaryText) {
+        Column(
+            Modifier
+                .fillMaxWidth(0.78f)
+                .widthIn(min = 260.dp, max = 380.dp)
+                .fillMaxHeight()
+                .clip(SidebarShape)
+                .background(colors.background)
+                .border(1.dp, colors.divider.copy(alpha = 0.7f), SidebarShape)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Bottom + WindowInsetsSides.End))
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+        ) {
+            // Header row: "Account" + minimal X close icon (48dp touch target, no heavy circle)
+            Row(
+                Modifier.fillMaxWidth().height(48.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Account",
+                    Modifier.weight(1f),
+                    color = colors.primaryText,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+                IconButton(
+                    onClick = close,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    SidebarCloseIcon(
+                        color = colors.secondaryText,
+                        modifier = Modifier.size(20.dp).semantics { contentDescription = "Close account menu" }
+                    )
                 }
             }
-        }
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            AccountAvatar(profile, 86)
-            Text(profile.name, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
-            Text("Google account", color = Muted, fontSize = 12.sp)
-        }
-        Spacer(Modifier.height(4.dp))
-        Row(
-            Modifier.fillMaxWidth().clip(SidebarRowShape).background(Tile)
-                .border(1.dp, Line.copy(alpha = 0.5f), SidebarRowShape).padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp)
-        ) {
-            Coin(38)
-            Column {
-                Text("Your balance", color = Muted, fontSize = 11.sp)
-                Text(profile.coins?.let { "$it coins" } ?: "Balance unavailable", color = Gold, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+
+            // Compact horizontal profile section
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                AccountAvatar(profile, 52)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        profile.name.ifBlank { "Player" },
+                        color = colors.primaryText,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        "Google account",
+                        color = colors.secondaryText,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            // Highlighted compact wallet card (entire card opens My Coins; replaces duplicate row)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(SidebarWalletShape)
+                    .background(colors.walletCard)
+                    .border(1.dp, colors.divider, SidebarWalletShape)
+                    .clickable(enabled = enabled, role = Role.Button) { navigate(Page.Coins) }
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(11.dp)
+            ) {
+                Coin(32)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text("Your balance", color = colors.mutedText, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        formatCoinBalance(profile.coins),
+                        color = colors.coinBalance,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                SidebarChevron(color = colors.secondaryText, modifier = Modifier.size(16.dp))
+            }
+
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(color = colors.divider, thickness = 1.dp)
+            Spacer(Modifier.height(6.dp))
+
+            // Scrollable navigation body
+            Column(
+                Modifier.weight(1f).verticalScroll(scrollState),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                PrimarySidebarItems.forEach { item ->
+                    key(item.target) {
+                        SidebarMenuRow(
+                            label = item.label,
+                            glyph = item.glyph,
+                            selected = currentPage == item.target,
+                            enabled = enabled,
+                            colors = colors,
+                        ) { navigate(item.target) }
+                    }
+                }
+
+                Spacer(Modifier.height(4.dp))
+                HorizontalDivider(color = colors.divider, thickness = 1.dp)
+                Spacer(Modifier.height(4.dp))
+
+                // Collapsible "More features" toggle row (collapsed by default)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(SidebarRowShape)
+                        .clickable(role = Role.Button) { moreExpanded = !moreExpanded }
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        "More features",
+                        Modifier.weight(1f),
+                        color = colors.secondaryText,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    SidebarChevron(
+                        color = colors.secondaryText,
+                        modifier = Modifier.size(16.dp).rotate(90f + chevronAngle)
+                    )
+                }
+
+                val expandEnter = if (motionEnabled) {
+                    expandVertically(tween(SIDEBAR_EXPAND_MS, easing = FastOutSlowInEasing)) +
+                        fadeIn(tween(SIDEBAR_EXPAND_MS))
+                } else EnterTransition.None
+                val expandExit = if (motionEnabled) {
+                    shrinkVertically(tween(SIDEBAR_EXPAND_MS, easing = FastOutLinearInEasing)) +
+                        fadeOut(tween(SIDEBAR_EXPAND_MS))
+                } else ExitTransition.None
+
+                AnimatedVisibility(visible = moreExpanded, enter = expandEnter, exit = expandExit) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        SecondarySidebarItems.forEach { item ->
+                            key(item.target) {
+                                SidebarMenuRow(
+                                    label = item.label,
+                                    glyph = item.glyph,
+                                    selected = currentPage == item.target,
+                                    enabled = enabled,
+                                    colors = colors,
+                                ) { navigate(item.target) }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Bottom Sign out action
+            Spacer(Modifier.height(6.dp))
+            HorizontalDivider(color = colors.divider, thickness = 1.dp)
+            Spacer(Modifier.height(8.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(SidebarRowShape)
+                    .background(colors.dangerBg)
+                    .clickable(enabled = enabled, role = Role.Button, onClick = signOut)
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                SidebarGlyphIcon(SidebarGlyph.SignOut, colors.dangerText, Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "Sign out",
+                    color = colors.dangerText,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
         }
-        Spacer(Modifier.height(3.dp))
-        AccountNavItems.forEach { item ->
-            key(item.target) {
-                SidebarMenuRow(item.label, item.icon, enabled) { navigate(item.target) }
-            }
-        }
-        Spacer(Modifier.weight(1f))
-        Action("Sign out", signOut, enabled, ButtonKind.Danger)
     }
 }
 
 @Composable
-private fun SidebarMenuRow(label: String, icon: Int? = null, enabled: Boolean = true, action: () -> Unit) {
+private fun SidebarMenuRow(
+    label: String,
+    glyph: SidebarGlyph,
+    selected: Boolean,
+    enabled: Boolean,
+    colors: SidebarPalette,
+    action: () -> Unit,
+) {
+    val labelColor = when {
+        !enabled -> colors.mutedText
+        else -> colors.primaryText
+    }
+    val iconColor = when {
+        !enabled -> colors.mutedText
+        else -> colors.iconTint
+    }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 50.dp)
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clip(SidebarRowShape)
-            .background(if (icon == null) Panel else Tile)
-            .border(1.dp, Line.copy(alpha = 0.45f), SidebarRowShape)
+            .background(if (selected) colors.selectedSurface else Color.Transparent)
             .clickable(enabled = enabled, role = Role.Button, onClick = action)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (icon != null) Art(icon, Modifier.size(24.dp))
-        Text(label, Modifier.weight(1f), color = if (enabled) White else Muted,
-            fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        Text("›", color = Muted, fontSize = 20.sp)
+        SidebarGlyphIcon(glyph, iconColor, Modifier.size(22.dp))
+        Text(
+            label,
+            Modifier.weight(1f),
+            color = labelColor,
+            fontSize = 14.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun SidebarCloseIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val stroke = 2.dp.toPx()
+        val pad = size.minDimension * 0.14f
+        drawLine(color, Offset(pad, pad), Offset(size.width - pad, size.height - pad), stroke, StrokeCap.Round)
+        drawLine(color, Offset(size.width - pad, pad), Offset(pad, size.height - pad), stroke, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun SidebarChevron(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val stroke = 1.8.dp.toPx()
+        val path = Path().apply {
+            moveTo(size.width * 0.34f, size.height * 0.22f)
+            lineTo(size.width * 0.66f, size.height * 0.50f)
+            lineTo(size.width * 0.34f, size.height * 0.78f)
+        }
+        drawPath(path, color, style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+private fun SidebarGlyphIcon(glyph: SidebarGlyph, color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val s = size.minDimension
+        val sw = (s * 0.085f).coerceAtLeast(1.4.dp.toPx())
+        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        when (glyph) {
+            SidebarGlyph.Profile -> {
+                drawCircle(color, s * 0.18f, Offset(s * 0.5f, s * 0.31f), style = stroke)
+                val body = Path().apply {
+                    moveTo(s * 0.20f, s * 0.84f)
+                    quadraticTo(s * 0.5f, s * 0.54f, s * 0.80f, s * 0.84f)
+                }
+                drawPath(body, color, style = stroke)
+            }
+            SidebarGlyph.History -> {
+                drawArc(color, -45f, 270f, false, Offset(s * 0.16f, s * 0.16f), Size(s * 0.68f, s * 0.68f), style = stroke)
+                drawLine(color, Offset(s * 0.5f, s * 0.32f), Offset(s * 0.5f, s * 0.52f), sw, StrokeCap.Round)
+                drawLine(color, Offset(s * 0.5f, s * 0.52f), Offset(s * 0.65f, s * 0.60f), sw, StrokeCap.Round)
+            }
+            SidebarGlyph.Checkin -> {
+                drawRoundRect(color, Offset(s * 0.16f, s * 0.24f), Size(s * 0.68f, s * 0.60f), CornerRadius(s * 0.12f), style = stroke)
+                drawLine(color, Offset(s * 0.34f, s * 0.14f), Offset(s * 0.34f, s * 0.30f), sw, StrokeCap.Round)
+                drawLine(color, Offset(s * 0.66f, s * 0.14f), Offset(s * 0.66f, s * 0.30f), sw, StrokeCap.Round)
+                val check = Path().apply {
+                    moveTo(s * 0.34f, s * 0.56f)
+                    lineTo(s * 0.46f, s * 0.68f)
+                    lineTo(s * 0.68f, s * 0.45f)
+                }
+                drawPath(check, color, style = stroke)
+            }
+            SidebarGlyph.Missions -> {
+                drawCircle(color, s * 0.34f, Offset(s * 0.5f, s * 0.5f), style = stroke)
+                drawCircle(color, s * 0.14f, Offset(s * 0.5f, s * 0.5f), style = stroke)
+            }
+            SidebarGlyph.Settings -> {
+                drawCircle(color, s * 0.15f, Offset(s * 0.5f, s * 0.5f), style = stroke)
+                drawCircle(color, s * 0.33f, Offset(s * 0.5f, s * 0.5f), style = stroke)
+                repeat(4) { i ->
+                    val dx = if (i == 0) 0f else if (i == 1) 0f else if (i == 2) -1f else 1f
+                    val dy = if (i == 0) -1f else if (i == 1) 1f else 0f
+                    drawLine(
+                        color,
+                        Offset(s * (0.5f + dx * 0.33f), s * (0.5f + dy * 0.33f)),
+                        Offset(s * (0.5f + dx * 0.44f), s * (0.5f + dy * 0.44f)),
+                        sw, StrokeCap.Round
+                    )
+                }
+            }
+            SidebarGlyph.Season -> {
+                val p = Path().apply {
+                    moveTo(s * 0.5f, s * 0.16f)
+                    lineTo(s * 0.80f, s * 0.34f)
+                    lineTo(s * 0.72f, s * 0.72f)
+                    lineTo(s * 0.5f, s * 0.86f)
+                    lineTo(s * 0.28f, s * 0.72f)
+                    lineTo(s * 0.20f, s * 0.34f)
+                    close()
+                }
+                drawPath(p, color, style = stroke)
+            }
+            SidebarGlyph.Referrals -> {
+                drawRoundRect(color, Offset(s * 0.18f, s * 0.42f), Size(s * 0.64f, s * 0.42f), CornerRadius(s * 0.08f), style = stroke)
+                drawLine(color, Offset(s * 0.14f, s * 0.42f), Offset(s * 0.86f, s * 0.42f), sw, StrokeCap.Round)
+                drawLine(color, Offset(s * 0.5f, s * 0.22f), Offset(s * 0.5f, s * 0.84f), sw, StrokeCap.Round)
+                drawCircle(color, s * 0.10f, Offset(s * 0.38f, s * 0.26f), style = stroke)
+                drawCircle(color, s * 0.10f, Offset(s * 0.62f, s * 0.26f), style = stroke)
+            }
+            SidebarGlyph.Leaderboard -> {
+                drawLine(color, Offset(s * 0.22f, s * 0.82f), Offset(s * 0.22f, s * 0.52f), sw * 1.4f, StrokeCap.Round)
+                drawLine(color, Offset(s * 0.50f, s * 0.82f), Offset(s * 0.50f, s * 0.22f), sw * 1.4f, StrokeCap.Round)
+                drawLine(color, Offset(s * 0.78f, s * 0.82f), Offset(s * 0.78f, s * 0.42f), sw * 1.4f, StrokeCap.Round)
+            }
+            SidebarGlyph.Friends -> {
+                drawCircle(color, s * 0.14f, Offset(s * 0.38f, s * 0.34f), style = stroke)
+                drawCircle(color, s * 0.11f, Offset(s * 0.68f, s * 0.38f), style = stroke)
+                val p1 = Path().apply {
+                    moveTo(s * 0.14f, s * 0.80f)
+                    quadraticTo(s * 0.38f, s * 0.54f, s * 0.62f, s * 0.80f)
+                }
+                drawPath(p1, color, style = stroke)
+                val p2 = Path().apply {
+                    moveTo(s * 0.58f, s * 0.64f)
+                    quadraticTo(s * 0.74f, s * 0.56f, s * 0.88f, s * 0.80f)
+                }
+                drawPath(p2, color, style = stroke)
+            }
+            SidebarGlyph.PrivateRoom -> {
+                drawRoundRect(color, Offset(s * 0.22f, s * 0.46f), Size(s * 0.56f, s * 0.38f), CornerRadius(s * 0.08f), style = stroke)
+                drawArc(color, 180f, 180f, false, Offset(s * 0.32f, s * 0.18f), Size(s * 0.36f, s * 0.44f), style = stroke)
+            }
+            SidebarGlyph.Challenges -> {
+                drawLine(color, Offset(s * 0.22f, s * 0.78f), Offset(s * 0.76f, s * 0.22f), sw, StrokeCap.Round)
+                drawLine(color, Offset(s * 0.78f, s * 0.78f), Offset(s * 0.24f, s * 0.22f), sw, StrokeCap.Round)
+                drawLine(color, Offset(s * 0.18f, s * 0.58f), Offset(s * 0.40f, s * 0.80f), sw, StrokeCap.Round)
+                drawLine(color, Offset(s * 0.82f, s * 0.58f), Offset(s * 0.60f, s * 0.80f), sw, StrokeCap.Round)
+            }
+            SidebarGlyph.Notifications -> {
+                val bell = Path().apply {
+                    moveTo(s * 0.26f, s * 0.68f)
+                    lineTo(s * 0.26f, s * 0.44f)
+                    quadraticTo(s * 0.5f, s * 0.10f, s * 0.74f, s * 0.44f)
+                    lineTo(s * 0.74f, s * 0.68f)
+                    close()
+                }
+                drawPath(bell, color, style = stroke)
+                drawLine(color, Offset(s * 0.18f, s * 0.68f), Offset(s * 0.82f, s * 0.68f), sw, StrokeCap.Round)
+                drawArc(color, 0f, 180f, false, Offset(s * 0.40f, s * 0.68f), Size(s * 0.20f, s * 0.16f), style = stroke)
+            }
+            SidebarGlyph.About -> {
+                drawCircle(color, s * 0.34f, Offset(s * 0.5f, s * 0.5f), style = stroke)
+                drawLine(color, Offset(s * 0.5f, s * 0.46f), Offset(s * 0.5f, s * 0.70f), sw, StrokeCap.Round)
+                drawCircle(color, s * 0.045f, Offset(s * 0.5f, s * 0.32f))
+            }
+            SidebarGlyph.SignOut -> {
+                val frame = Path().apply {
+                    moveTo(s * 0.48f, s * 0.20f)
+                    lineTo(s * 0.20f, s * 0.20f)
+                    lineTo(s * 0.20f, s * 0.80f)
+                    lineTo(s * 0.48f, s * 0.80f)
+                }
+                drawPath(frame, color, style = stroke)
+                drawLine(color, Offset(s * 0.44f, s * 0.50f), Offset(s * 0.82f, s * 0.50f), sw, StrokeCap.Round)
+                val arrow = Path().apply {
+                    moveTo(s * 0.68f, s * 0.34f)
+                    lineTo(s * 0.84f, s * 0.50f)
+                    lineTo(s * 0.68f, s * 0.66f)
+                }
+                drawPath(arrow, color, style = stroke)
+            }
+        }
     }
 }
 

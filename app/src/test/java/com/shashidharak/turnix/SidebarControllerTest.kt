@@ -30,6 +30,6 @@ class SidebarControllerTest {
 
     @Test
     fun navigationItemTargetsRemainUniqueAndComplete() {
-        assertEquals(14, AccountNavItemCountForTest)
+        assertEquals(13, AccountNavItemCountForTest)
     }
 }
