@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -259,36 +261,22 @@ fun TurnixApp(vm: TurnixViewModel, signIn: suspend () -> Unit, signOut: suspend 
                     }
                 }
             }
-            AnimatedVisibility(
+            AccountDrawerOverlay(
                 visible = menuOpen,
-                enter = fadeIn(animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing)),
-                exit = fadeOut(animationSpec = tween(durationMillis = 150, easing = FastOutLinearInEasing))
-            ) {
-                Box(
-                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = .62f))
-                        .clickable(onClickLabel = "Close account menu") { menuOpen = false }
-                )
-            }
-            AnimatedVisibility(
-                visible = menuOpen,
-                modifier = Modifier.align(Alignment.CenterEnd),
-                enter = slideInHorizontally(
-                    animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
-                    initialOffsetX = { it }
-                ),
-                exit = slideOutHorizontally(
-                    animationSpec = tween(durationMillis = 150, easing = FastOutLinearInEasing),
-                    targetOffsetX = { it }
-                )
-            ) {
-                AccountMenu(vm.profile, accountNavigation, { menuOpen = false }, {
+                motionEnabled = motionEnabled,
+                profile = vm.profile,
+                enabled = accountNavigation,
+                close = { menuOpen = false },
+                navigate = { target ->
                     menuOpen = false
-                    navigate(it)
-                }) {
+                    navigate(target)
+                },
+                signOut = {
                     menuOpen = false
                     scope.launch { signOut() }
-                }
-            }
+                },
+                modifier = Modifier.align(Alignment.CenterEnd)
+            )
         }
         if (vm.referralOnboarding && vm.uid != null) {
             ReferralOnboarding(vm.referralBusy, vm.referralMessage, vm::applyReferral, vm::dismissReferralOnboarding)
@@ -902,9 +890,84 @@ private fun About() {
         fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
 }
 
+private data class AccountNavItem(val label: String, val icon: Int? = null, val target: Page)
+
+private val AccountNavItems = listOf(
+    AccountNavItem("My profile", R.drawable.turnix_menu_0, Page.Profile),
+    AccountNavItem("My coins", R.drawable.turnix_menu_1, Page.Coins),
+    AccountNavItem("Transaction history", R.drawable.turnix_menu_2, Page.History),
+    AccountNavItem("Daily check-in", R.drawable.turnix_coin, Page.Checkin),
+    AccountNavItem("Missions", R.drawable.turnix_history_tab, Page.Missions),
+    AccountNavItem("Season & Medals", R.drawable.turnix_medal_gold, Page.Season),
+    AccountNavItem("Settings", R.drawable.turnix_menu_3, Page.Settings),
+    AccountNavItem("Refer & Earn", null, Page.Referrals),
+    AccountNavItem("Leaderboard", null, Page.Leaderboard),
+    AccountNavItem("Friends", null, Page.Friends),
+    AccountNavItem("Private battle room", null, Page.PrivateRoom),
+    AccountNavItem("Challenges", null, Page.Challenges),
+    AccountNavItem("Notifications", null, Page.Notifications),
+    AccountNavItem("About Turnix", R.drawable.turnix_menu_4, Page.About),
+)
+
+private const val SIDEBAR_OPEN_MS = 165
+private const val SIDEBAR_CLOSE_MS = 135
+
 @Composable
-private fun AccountMenu(profile: Profile, enabled: Boolean, close: () -> Unit,
-                        navigate: (Page) -> Unit, signOut: () -> Unit) {
+private fun BoxScope.AccountDrawerOverlay(
+    visible: Boolean,
+    motionEnabled: Boolean,
+    profile: Profile,
+    enabled: Boolean,
+    close: () -> Unit,
+    navigate: (Page) -> Unit,
+    signOut: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val drawerScroll = rememberScrollState()
+    val scrimEnter = if (motionEnabled) {
+        fadeIn(animationSpec = tween(durationMillis = SIDEBAR_OPEN_MS, easing = FastOutSlowInEasing))
+    } else EnterTransition.None
+    val scrimExit = if (motionEnabled) {
+        fadeOut(animationSpec = tween(durationMillis = SIDEBAR_CLOSE_MS, easing = FastOutLinearInEasing))
+    } else ExitTransition.None
+    val drawerEnter = if (motionEnabled) {
+        slideInHorizontally(
+            animationSpec = tween(durationMillis = SIDEBAR_OPEN_MS, easing = FastOutSlowInEasing),
+            initialOffsetX = { it }
+        )
+    } else EnterTransition.None
+    val drawerExit = if (motionEnabled) {
+        slideOutHorizontally(
+            animationSpec = tween(durationMillis = SIDEBAR_CLOSE_MS, easing = FastOutLinearInEasing),
+            targetOffsetX = { it }
+        )
+    } else ExitTransition.None
+
+    AnimatedVisibility(visible = visible, enter = scrimEnter, exit = scrimExit) {
+        Box(
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = .62f))
+                .clickable(onClickLabel = "Close account menu", onClick = close)
+        )
+    }
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier.align(Alignment.CenterEnd),
+        enter = drawerEnter,
+        exit = drawerExit
+    ) {
+        AccountMenu(profile, enabled, drawerScroll, close, navigate, signOut)
+    }
+}
+
+@Composable
+private fun AccountMenu(
+    profile: Profile,
+    enabled: Boolean,
+    scrollState: androidx.compose.foundation.ScrollState,
+    close: () -> Unit,
+    navigate: (Page) -> Unit,
+    signOut: () -> Unit,
+) {
     Surface(
         Modifier.widthIn(max = 360.dp).fillMaxWidth(0.82f).fillMaxHeight(),
         color = Panel,
@@ -913,51 +976,42 @@ private fun AccountMenu(profile: Profile, enabled: Boolean, close: () -> Unit,
     ) {
         Column(
             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-                .verticalScroll(rememberScrollState()).padding(16.dp),
+                .verticalScroll(scrollState).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Account", Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        IconButton(onClick = close) {
-                            Box(Modifier.size(34.dp).clip(CircleShape).background(Line), contentAlignment = Alignment.Center) {
-                                Text("×", fontSize = 25.sp, modifier = Modifier.semantics { contentDescription = "Close account menu" })
-                            }
-                        }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Account", Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                IconButton(onClick = close) {
+                    Box(Modifier.size(34.dp).clip(CircleShape).background(Line), contentAlignment = Alignment.Center) {
+                        Text("×", fontSize = 25.sp, modifier = Modifier.semantics { contentDescription = "Close account menu" })
                     }
-                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        AccountAvatar(profile, 86)
-                        Text(profile.name, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
-                        Text("Google account", color = Muted, fontSize = 12.sp)
+                }
+            }
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                AccountAvatar(profile, 86)
+                Text(profile.name, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
+                Text("Google account", color = Muted, fontSize = 12.sp)
+            }
+            Spacer(Modifier.height(4.dp))
+            CardBox(color = Tile, padding = 12) {
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Coin(38)
+                    Column {
+                        Text("Your balance", color = Muted, fontSize = 11.sp)
+                        Text(profile.coins?.let { "$it coins" } ?: "Balance unavailable", color = Gold, fontSize = 21.sp, fontWeight = FontWeight.Bold)
                     }
-                    Spacer(Modifier.height(4.dp))
-                    CardBox(color = Tile, padding = 12) {
-                        Row(verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                            Coin(38)
-                            Column {
-                                Text("Your balance", color = Muted, fontSize = 11.sp)
-                                Text(profile.coins?.let { "$it coins" } ?: "Balance unavailable", color = Gold, fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(3.dp))
-                    MenuRow("My profile", R.drawable.turnix_menu_0, enabled) { navigate(Page.Profile) }
-                    MenuRow("My coins", R.drawable.turnix_menu_1, enabled) { navigate(Page.Coins) }
-                    MenuRow("Transaction history", R.drawable.turnix_menu_2, enabled) { navigate(Page.History) }
-                    MenuRow("Daily check-in", R.drawable.turnix_coin, enabled) { navigate(Page.Checkin) }
-                    MenuRow("Missions", R.drawable.turnix_history_tab, enabled) { navigate(Page.Missions) }
-                    MenuRow("Season & Medals", R.drawable.turnix_medal_gold, enabled) { navigate(Page.Season) }
-                    MenuRow("Settings", R.drawable.turnix_menu_3, enabled) { navigate(Page.Settings) }
-                    MenuRow("Refer & Earn", enabled = enabled) { navigate(Page.Referrals) }
-                    MenuRow("Leaderboard", enabled = enabled) { navigate(Page.Leaderboard) }
-                    MenuRow("Friends", enabled = enabled) { navigate(Page.Friends) }
-                    MenuRow("Private battle room", enabled = enabled) { navigate(Page.PrivateRoom) }
-                    MenuRow("Challenges", enabled = enabled) { navigate(Page.Challenges) }
-                    MenuRow("Notifications", enabled = enabled) { navigate(Page.Notifications) }
-                    MenuRow("About Turnix", R.drawable.turnix_menu_4, enabled) { navigate(Page.About) }
-                    Spacer(Modifier.weight(1f))
-                    Action("Sign out", signOut, enabled, ButtonKind.Danger)
+                }
+            }
+            Spacer(Modifier.height(3.dp))
+            AccountNavItems.forEach { item ->
+                key(item.target) {
+                    MenuRow(item.label, item.icon, enabled) { navigate(item.target) }
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Action("Sign out", signOut, enabled, ButtonKind.Danger)
         }
     }
 }

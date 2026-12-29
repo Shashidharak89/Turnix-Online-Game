@@ -46,10 +46,17 @@ private val avatarCache = object : android.util.LruCache<String, ImageBitmap>(2 
 
 @Composable
 internal fun AccountAvatar(profile: Profile, size: Int, description: String? = null) {
-    val photo by produceState<ImageBitmap?>(null, profile.photoUrl) {
-        val key = profile.photoUrl
-        value = avatarCache.get(key)
-        if (value != null) return@produceState
+    val key = profile.photoUrl
+    val cached = remember(key) { if (key.isNotBlank()) avatarCache.get(key) else null }
+    val photo by produceState<ImageBitmap?>(cached, key) {
+        if (cached != null) {
+            value = cached
+            return@produceState
+        }
+        if (key.isBlank()) {
+            value = null
+            return@produceState
+        }
         value = withContext(Dispatchers.IO) {
             runCatching {
                 val url = URI(profile.photoUrl)
