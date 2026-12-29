@@ -76,7 +76,10 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     private var historyOlder = emptyList<CoinEntry>()
     private var historyHead = emptyList<CoinEntry>()
     private var historyJob: Job? = null
+    private var historyTimeoutJob: Job? = null
+    private var historyServerSynced = false
     var historyLoading by mutableStateOf(false); private set
+    var historyUiState by mutableStateOf<HistoryUiState>(HistoryUiState.Loading); private set
     var accountError by mutableStateOf(false); private set
     var historyError by mutableStateOf(false); private set
     var matchError by mutableStateOf(false); private set
@@ -419,7 +422,11 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
         checkinReady=false; checkinUiState=DailyCheckInUiState.Loading; rewardedCheckinDay=-1; loginStreak=0; longestLoginStreak=0
         lastClockTime=0; seasons=emptyList(); missionBoard=null; missionReward=null; missionGrant=null; missionCache.clear()
         streakDays=emptySet(); currentSeason=null; selectedGame=GameKind.TicTacToe
-        profile=Profile(); profileInitializationFinished=false; history=emptyList(); historyLoading=false; match=null; waitingUntil=null; message=null
+        profile=Profile(); profileInitializationFinished=false
+        history=emptyList(); historyHead=emptyList(); historyOlder=emptyList(); historyTail=null; historyMore=false
+        historyLoading=false; historyError=false; historyServerSynced=false; historyUiState=HistoryUiState.Loading
+        historyTimeoutJob?.cancel(); historyTimeoutJob=null
+        match=null; waitingUntil=null; message=null
         socialJob?.cancel();socialGeneration++;publicPlayerId=null;friendRows=emptyList();friendRequests=emptyList()
         friendSearchResult=null;socialLoading=false;socialError=false;socialMessage=null;roomCode="";roomInput=""
         roomState=null;roomError=false;challengeInvites=emptyList();sentChallengeInvites=emptyList();notifications=emptyList();announcements=emptyList()
@@ -698,7 +705,7 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     }
     fun go(target: Page){
         if(busy || page==Page.Queue || (page==Page.Online && match?.status=="active"))return
-        if(target!=Page.History){historyListener?.remove();historyListener=null;historyJob?.cancel()}
+        if(target!=Page.History){historyListener?.remove();historyListener=null;historyJob?.cancel();historyTimeoutJob?.cancel();historyTimeoutJob=null}
         if(target!=Page.Practice)botJob?.cancel()
         if(target!=Page.Online){
             val previous = match
@@ -721,65 +728,178 @@ class TurnixViewModel(app: Application): AndroidViewModel(app) {
     private fun historyQuery(user: String) = db.collection("users").document(user)
         .collection("coinTransactions").orderBy("createdAt", Query.Direction.DESCENDING)
 
-    private fun ledgerEntry(doc: DocumentSnapshot) = CoinEntry(
-        doc.id, doc.getLong("amount") ?: 0, doc.getTimestamp("createdAt")?.toDate()?.time,
-        doc.getString("type") ?: "online_win", GameKind.fromId(doc.getString("gameId")),
-        doc.getLong("cycle")?.toInt()
-    )
+    private fun ledgerEntry(doc: DocumentSnapshot): CoinEntry {
+        val rawDate = doc.get("createdAt")
+        val millis = when (rawDate) {
+            is com.google.firebase.Timestamp -> rawDate.toDate().time
+            is java.util.Date -> rawDate.time
+            is Number -> rawDate.toLong()
+            else -> null
+        }
+        return parseCoinEntry(doc.id, doc.data.orEmpty(), millis)
+    }
+
+    private fun startHistoryTimeout(user: String, gen: Int) {
+        historyTimeoutJob?.cancel()
+        historyTimeoutJob = viewModelScope.launch {
+            delay(12_000L)
+            if (uid != user || gen != generation || page != Page.History || historyServerSynced) return@launch
+            historyLoading = false
+            val hasNetwork = FirebaseAccess.hasNetworkConnection(getApplication())
+            if (!hasNetwork) {
+                historyError = history.isEmpty()
+                historyUiState = HistoryUiState.Offline(history)
+            } else {
+                historyError = true
+                historyUiState = HistoryUiState.Error(
+                    message = "The server took too long to load transactions. Tap Retry to try again.",
+                    errorCode = "DEADLINE_EXCEEDED",
+                    cachedEntries = history,
+                )
+            }
+        }
+    }
 
     fun listenHistory() {
         val user = uid ?: return
+        val gen = generation
+        historyServerSynced = false
         historyLoading = true
         historyError = false
-        history = emptyList()
         historyOlder = emptyList()
         historyHead = emptyList()
         historyTail = null
         historyMore = false
+        history = emptyList()
+        historyUiState = HistoryUiState.Loading
+        historyJob?.cancel()
         historyListener?.remove()
+        startHistoryTimeout(user, gen)
         historyListener = historyQuery(user).limit(50).addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
-            if (uid != user || page != Page.History || snap?.metadata?.hasPendingWrites() == true) return@addSnapshotListener
-            historyLoading = false
-            error?.let { FirebaseDiagnostics.log("Firestore", "listenCoinTransactions", "users/{authenticatedUid}/coinTransactions", it, authReady = auth.currentUser != null) }
-            historyError = error != null || (snap?.metadata?.isFromCache == true && snap.isEmpty)
-            if (historyError) {
-                message = error?.let { FirebaseDiagnostics.userMessage(it, "Transaction history could not be loaded. Retry when connected.") }
-                    ?: "No cached transaction history is available while offline."
+            if (uid != user || gen != generation || page != Page.History || snap?.metadata?.hasPendingWrites() == true) return@addSnapshotListener
+            if (error != null) {
+                historyTimeoutJob?.cancel()
+                historyLoading = false
+                historyError = true
+                FirebaseDiagnostics.log("Firestore", "listenCoinTransactions", "users/{authenticatedUid}/coinTransactions", error, authReady = auth.currentUser != null)
+                val code = FirebaseDiagnostics.errorCode(error)
+                val hasNetwork = FirebaseAccess.hasNetworkConnection(getApplication())
+                historyUiState = if (!hasNetwork && code == "UNAVAILABLE") {
+                    HistoryUiState.Offline(history)
+                } else {
+                    HistoryUiState.Error(
+                        message = FirebaseDiagnostics.userMessage(error, "Transaction history could not be loaded. Tap Retry to try again."),
+                        errorCode = code,
+                        cachedEntries = history,
+                    )
+                }
                 return@addSnapshotListener
             }
             if (snap == null) return@addSnapshotListener
+            val isFromCache = snap.metadata.isFromCache
             val next = snap.documents.map(::ledgerEntry)
-            if (historyOlder.isNotEmpty() || historyJob?.isActive == true) historyOlder = (historyHead + historyOlder).distinctBy { it.id }
+            if (historyOlder.isNotEmpty() || historyJob?.isActive == true) {
+                historyOlder = mergeCoinEntries(historyHead, historyOlder)
+            }
             historyHead = next
-            history = (historyHead + historyOlder).distinctBy { it.id }
+            history = mergeCoinEntries(historyHead, historyOlder)
             if (historyOlder.isEmpty()) {
                 historyTail = snap.documents.lastOrNull()
                 historyMore = snap.size() == 50
+            }
+            if (!isFromCache) {
+                historyServerSynced = true
+                historyTimeoutJob?.cancel()
+                historyLoading = false
+                historyError = false
+            }
+            val hasNetwork = FirebaseAccess.hasNetworkConnection(getApplication())
+            historyUiState = resolveHistorySnapshotState(history, isFromCache, hasNetwork)
+            if (!hasNetwork && isFromCache) {
+                historyLoading = false
+            }
+        }
+    }
+
+    fun refreshHistory() {
+        val user = uid ?: return
+        val gen = generation
+        val previous = history
+        historyError = false
+        historyLoading = true
+        historyUiState = HistoryUiState.Refreshing(previous)
+        historyJob?.cancel()
+        historyJob = viewModelScope.launch {
+            try {
+                val snap = withOperationDeadline(12_000L, "Transaction history refresh") {
+                    historyQuery(user).limit(50).get(com.google.firebase.firestore.Source.SERVER).await()
+                }
+                if (uid != user || gen != generation || page != Page.History) return@launch
+                historyServerSynced = true
+                historyTimeoutJob?.cancel()
+                val next = snap.documents.map(::ledgerEntry)
+                historyHead = next
+                historyOlder = emptyList()
+                history = mergeCoinEntries(next, emptyList())
+                historyTail = snap.documents.lastOrNull()
+                historyMore = snap.size() == 50
+                historyError = false
+                historyUiState = resolveHistorySnapshotState(history, isFromCache = false, hasNetwork = true)
+            } catch (error: CancellationException) { throw error }
+            catch (error: Exception) {
+                if (uid != user || gen != generation || page != Page.History) return@launch
+                FirebaseDiagnostics.log("Firestore", "refreshCoinTransactions", "users/{authenticatedUid}/coinTransactions", error, authReady = auth.currentUser != null)
+                val hasNetwork = FirebaseAccess.hasNetworkConnection(getApplication())
+                val code = FirebaseDiagnostics.errorCode(error)
+                historyError = true
+                historyUiState = if (!hasNetwork && code == "UNAVAILABLE") {
+                    HistoryUiState.Offline(history)
+                } else {
+                    HistoryUiState.Error(
+                        message = FirebaseDiagnostics.userMessage(error, "Could not refresh transaction history. Tap Retry to try again."),
+                        errorCode = code,
+                        cachedEntries = history,
+                    )
+                }
+            } finally {
+                if (uid == user && gen == generation) historyLoading = false
             }
         }
     }
 
     fun loadOlderHistory() {
         val user = uid ?: return
+        val gen = generation
         val cursor = historyTail ?: return
         if (historyLoading || !historyMore) return
         historyLoading = true
+        historyUiState = HistoryUiState.LoadingMore(history)
         historyJob = viewModelScope.launch {
             try {
-                val page = historyQuery(user).startAfter(cursor).limit(50)
-                    .get(com.google.firebase.firestore.Source.SERVER).await()
-                if (uid == user && this@TurnixViewModel.page == Page.History) {
-                    historyOlder = (historyOlder + page.documents.map(::ledgerEntry)).distinctBy { it.id }
-                    history = (historyHead + historyOlder).distinctBy { it.id }
-                    historyTail = page.documents.lastOrNull() ?: cursor
-                    historyMore = page.size() == 50
+                val pageSnap = withOperationDeadline(12_000L, "Load older transactions") {
+                    historyQuery(user).startAfter(cursor).limit(50)
+                        .get(com.google.firebase.firestore.Source.SERVER).await()
+                }
+                if (uid == user && gen == generation && this@TurnixViewModel.page == Page.History) {
+                    historyOlder = mergeCoinEntries(historyOlder, pageSnap.documents.map(::ledgerEntry))
+                    history = mergeCoinEntries(historyHead, historyOlder)
+                    historyTail = pageSnap.documents.lastOrNull() ?: cursor
+                    historyMore = pageSnap.size() == 50
+                    historyUiState = resolveHistorySnapshotState(history, isFromCache = false, hasNetwork = true)
                 }
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
-                FirebaseDiagnostics.log("Firestore", "loadOlderCoinTransactions", "users/{authenticatedUid}/coinTransactions", error, authReady = auth.currentUser != null)
-                message = FirebaseDiagnostics.userMessage(error, "Could not load more transactions. Try again.")
+                if (uid == user && gen == generation && this@TurnixViewModel.page == Page.History) {
+                    FirebaseDiagnostics.log("Firestore", "loadOlderCoinTransactions", "users/{authenticatedUid}/coinTransactions", error, authReady = auth.currentUser != null)
+                    val code = FirebaseDiagnostics.errorCode(error)
+                    historyUiState = HistoryUiState.Error(
+                        message = FirebaseDiagnostics.userMessage(error, "Could not load more transactions. Try again."),
+                        errorCode = code,
+                        cachedEntries = history,
+                    )
+                }
             }
-            finally { historyLoading = false }
+            finally { if (uid == user && gen == generation) historyLoading = false }
         }
     }
 

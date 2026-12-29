@@ -26,7 +26,65 @@ object TicTacToe {
     }
 }
 data class Profile(val name: String = "Player", val email: String = "", val role: String = "user", val coins: Long? = null, val photoUrl: String = "")
-data class CoinEntry(val id: String, val amount: Long, val date: Long?, val type: String = "online_win", val game: GameKind = GameKind.TicTacToe, val cycle: Int? = null)
+data class CoinEntry(
+    val id: String,
+    val amount: Long,
+    val date: Long?,
+    val type: String = "online_win",
+    val game: GameKind = GameKind.TicTacToe,
+    val cycle: Int? = null,
+    val description: String? = null,
+)
+
+/** Explicit UI states for Coin Transaction History. */
+sealed interface HistoryUiState {
+    data object Loading : HistoryUiState
+    data class CachedSyncing(val entries: List<CoinEntry>) : HistoryUiState
+    data class Loaded(val entries: List<CoinEntry>) : HistoryUiState
+    data object Empty : HistoryUiState
+    data class Offline(val entries: List<CoinEntry>) : HistoryUiState
+    data class Error(
+        val message: String,
+        val errorCode: String,
+        val cachedEntries: List<CoinEntry> = emptyList(),
+    ) : HistoryUiState
+    data class Refreshing(val entries: List<CoinEntry>) : HistoryUiState
+    data class LoadingMore(val entries: List<CoinEntry>) : HistoryUiState
+}
+
+internal fun parseCoinEntry(id: String, data: Map<String, Any?>, timestampMillis: Long?): CoinEntry {
+    val amount = (data["amount"] as? Number)?.toLong() ?: 0L
+    val cycle = (data["cycle"] as? Number)?.toInt()
+    val type = (data["type"] as? String)?.takeIf { it.isNotBlank() } ?: "online_win"
+    val game = GameKind.fromId(data["gameId"] as? String)
+    val description = (data["description"] as? String)?.takeIf { it.isNotBlank() }
+    return CoinEntry(
+        id = id,
+        amount = amount,
+        date = timestampMillis,
+        type = type,
+        game = game,
+        cycle = cycle,
+        description = description,
+    )
+}
+
+internal fun mergeCoinEntries(head: List<CoinEntry>, older: List<CoinEntry>): List<CoinEntry> =
+    (head + older)
+        .distinctBy { it.id }
+        .sortedWith(compareByDescending<CoinEntry> { it.date ?: Long.MIN_VALUE }.thenBy { it.id })
+
+internal fun resolveHistorySnapshotState(
+    entries: List<CoinEntry>,
+    isFromCache: Boolean,
+    hasNetwork: Boolean,
+): HistoryUiState = when {
+    !isFromCache && entries.isEmpty() -> HistoryUiState.Empty
+    !isFromCache -> HistoryUiState.Loaded(entries)
+    !hasNetwork -> HistoryUiState.Offline(entries)
+    entries.isEmpty() -> HistoryUiState.Loading
+    else -> HistoryUiState.CachedSyncing(entries)
+}
 data class Battle(
     val id: String, val board: List<String>, val xUid: String, val oUid: String,
     val names: Map<String,String>, val turnUid: String?, val status: String, val winnerUid: String?,

@@ -705,6 +705,7 @@ private fun Wallet(coins: Long?, cached: Boolean, busy: Boolean, visitKey: Int, 
 
 @Composable
 private fun History(vm: TurnixViewModel) {
+    val state = vm.historyUiState
     CardBox {
         Text(if (vm.profileCached) "Last synced balance" else "Coin balance", color = Muted, fontSize = 13.sp)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -712,39 +713,83 @@ private fun History(vm: TurnixViewModel) {
             Text(vm.profile.coins?.toString() ?: "—", color = Gold, fontWeight = FontWeight.ExtraBold, fontSize = 32.sp)
         }
     }
-    Text("Recent transactions", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-    when {
-        vm.historyLoading && vm.history.isEmpty() -> SkeletonScreen("history")
-        vm.historyError -> Action("Retry transaction history", vm::listenHistory, kind = ButtonKind.Secondary)
-        vm.history.isEmpty() -> {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Recent transactions", Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        TextButton(
+            onClick = vm::refreshHistory,
+            enabled = state !is HistoryUiState.Loading && state !is HistoryUiState.Refreshing,
+        ) {
+            Text(if (state is HistoryUiState.Refreshing) "Refreshing…" else "Refresh", color = Mint)
+        }
+    }
+    if (state is HistoryUiState.Refreshing || state is HistoryUiState.CachedSyncing) {
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+    }
+    val displayedEntries = when (state) {
+        is HistoryUiState.CachedSyncing -> state.entries
+        is HistoryUiState.Loaded -> state.entries
+        is HistoryUiState.Offline -> state.entries
+        is HistoryUiState.Error -> state.cachedEntries
+        is HistoryUiState.Refreshing -> state.entries
+        is HistoryUiState.LoadingMore -> state.entries
+        HistoryUiState.Loading, HistoryUiState.Empty -> emptyList()
+    }
+    when (state) {
+        HistoryUiState.Loading -> SkeletonScreen("history")
+        HistoryUiState.Empty -> {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Art(R.drawable.turnix_empty_history, Modifier.size(92.dp))
             }
             CenteredTitle("No transactions yet")
-            CenteredText("Win an online battle to earn your first coins.")
+            CenteredText("Win an online battle or check in daily to earn coins.")
         }
-        else -> vm.history.forEach { entry ->
-            key(entry.id) {
-                CardBox(padding = 12) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                        StatusBadge(true, 32)
-                        Column(Modifier.weight(1f)) {
-                            Text(when (entry.type) {
-                                "daily_checkin" -> "Daily check-in · Day ${entry.cycle}"
-                                "referral_reward" -> "Referral reward"
-                                else -> "${entry.game.title} battle win"
-                            }, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            Text(entry.date?.let { DateFormat.getDateTimeInstance().format(Date(it)) }
-                                ?: "Verified match", color = Muted, fontSize = 11.sp)
+        is HistoryUiState.Offline -> {
+            if (state.entries.isEmpty()) {
+                Info("Offline", "No cached transactions while offline.")
+            } else {
+                Info("Offline", "Showing last synced transactions while offline.")
+            }
+            Action("Retry transaction history", vm::refreshHistory, kind = ButtonKind.Secondary)
+        }
+        is HistoryUiState.Error -> {
+            Info("Transaction history", state.message)
+            Action("Retry transaction history", vm::refreshHistory, kind = ButtonKind.Secondary)
+        }
+        is HistoryUiState.CachedSyncing -> {
+            CenteredText("Syncing latest transactions…")
+        }
+        is HistoryUiState.Loaded,
+        is HistoryUiState.Refreshing,
+        is HistoryUiState.LoadingMore -> Unit
+    }
+    displayedEntries.forEach { entry ->
+        key(entry.id) {
+            CardBox(padding = 12) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    StatusBadge(true, 32)
+                    Column(Modifier.weight(1f)) {
+                        val title = entry.description ?: when (entry.type) {
+                            "daily_checkin" -> if (entry.cycle != null) "Daily check-in · Day ${entry.cycle}" else "Daily check-in"
+                            "referral_reward" -> "Referral reward"
+                            else -> "${entry.game.title} battle win"
                         }
-                        Text("+${entry.amount}", color = Mint, fontWeight = FontWeight.Bold)
+                        Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(entry.date?.let { DateFormat.getDateTimeInstance().format(Date(it)) }
+                            ?: "Verified transaction", color = Muted, fontSize = 11.sp)
                     }
+                    Text("+${entry.amount}", color = Mint, fontWeight = FontWeight.Bold)
                 }
             }
         }
     }
-    if (vm.historyMore) Action(if (vm.historyLoading) "Loading…" else "Load more",
-        vm::loadOlderHistory, !vm.historyLoading, ButtonKind.Secondary)
+    if (vm.historyMore) {
+        Action(
+            if (state is HistoryUiState.LoadingMore || vm.historyLoading) "Loading…" else "Load more",
+            vm::loadOlderHistory,
+            state !is HistoryUiState.LoadingMore && !vm.historyLoading,
+            ButtonKind.Secondary
+        )
+    }
 }
 
 @Composable
